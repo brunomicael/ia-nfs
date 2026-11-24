@@ -23,14 +23,30 @@ curl localhost:8000/health                # {"status":"ok","checks":{...}}
 O container `api` aplica as migrações ao iniciar. Os containers `danfse` e `rtc-simples`
 entram nas etapas 8 e 6b.
 
+## Escritório único de teste
+
+O MVP opera com um só escritório. Defina no `.env` (ou no ambiente) e rode o bootstrap:
+
+```bash
+export OFFICE_NAME="Meu Escritório" OFFICE_CNPJ=11222333000181 OFFICE_GESTOR_EMAIL=dono@escritorio.com
+uv run python -m scripts.bootstrap_office   # idempotente; exibe a senha inicial uma única vez
+```
+
+Sem `OFFICE_GESTOR_PASSWORD`, a senha do gestor é gerada e mostrada uma só vez (no Docker, aparece
+em `docker compose logs api`; troque-a em ambientes que não sejam de teste). O container `api`
+executa o bootstrap ao iniciar. Um CNPJ diferente do escritório existente é recusado.
+`GET /health` mostra `office: ok` quando há exatamente um escritório.
+
 ## Painel e cadastros (etapa 2)
 
 ```bash
-SEED_PASSWORD='uma-senha' uv run python -m scripts.seed   # só com APP_ENV=dev; idempotente
+SEED_PASSWORD='uma-senha' SEED_CONTACT_PHONE='(31) 98888-7777' \
+  uv run python -m scripts.seed          # só com APP_ENV=dev; idempotente; o telefone é opcional
 ```
 
-O seed cria 1 escritório, 1 gestor (`gestor@demo.local`), 1 operador (`operador@demo.local`),
-5 clientes com contatos e perfis de nota. Sem `SEED_PASSWORD`, uma senha aleatória é gerada e
+O seed usa o escritório do bootstrap (ou um escritório demo se `OFFICE_*` não estiver definido), 1 gestor (`gestor@demo.local` no demo), 1 operador (`operador@demo.local`),
+5 clientes com contatos e perfis de nota. Com `SEED_CONTACT_PHONE`, o primeiro cliente recebe esse número
+(seu WhatsApp real) como contato autorizado. Sem `SEED_PASSWORD`, uma senha aleatória é gerada e
 exibida uma única vez (vale só para usuários recém-criados).
 
 - Painel: `http://localhost:8000/panel/login` → Clientes (somente `gestor`).

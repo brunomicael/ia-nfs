@@ -93,3 +93,9 @@ def test_login_is_audited_without_password(
     with Session(engine) as s:
         row = s.scalars(select(AuditLog).where(AuditLog.acao == "login")).one()
         assert PASSWORD not in str(row.detalhes) and row.entidade == "users"
+
+
+def test_header_shows_office_name(app_client: TestClient, users: None) -> None:
+    login(app_client, "gestor@x.com")
+    header = app_client.get("/panel/").text.split("<main>")[0]
+    assert "Escritório" in header

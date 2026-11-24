@@ -8,8 +8,10 @@ import redis
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session
 
 from core.config import Settings, get_settings
+from core.tenancy import MultipleOfficesError, OfficeNotConfiguredError, get_office
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -25,6 +27,21 @@ def check_database(url: str) -> str:
         return "ok"
     except Exception:
         logger.warning("health: database check failed", exc_info=False)
+        return "unavailable"
+    finally:
+        engine.dispose()
+
+
+def check_office(url: str) -> str:
+    """`ok` when exactly one office exists, `not_configured` otherwise."""
+    engine = create_engine(url, connect_args={"connect_timeout": CHECK_TIMEOUT_S})
+    try:
+        with Session(engine) as session:
+            get_office(session)
+        return "ok"
+    except (OfficeNotConfiguredError, MultipleOfficesError):
+        return "not_configured"
+    except Exception:
         return "unavailable"
     finally:
         engine.dispose()
@@ -57,6 +74,7 @@ def check_http_service(url: str) -> str:
 def health(settings: Annotated[Settings, Depends(get_settings)]) -> JSONResponse:
     checks = {
         "database": check_database(settings.database_url.get_secret_value()),
+        "office": check_office(settings.database_url.get_secret_value()),
         "redis": check_redis(settings.redis_url.get_secret_value()),
         "danfse": check_http_service(settings.danfse_url),
         "rtc_simples": check_http_service(settings.rtc_simples_url),

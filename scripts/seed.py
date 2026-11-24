@@ -1,7 +1,11 @@
-"""Idempotent development seed: 1 office, 1 gestor, 1 operador, 5 clients with profiles.
+"""Idempotent development seed on top of the single-office bootstrap.
+
+Creates (via ``bootstrap_office``) the one office and its gestor, plus 1 operador and 5 clients
+with contacts and invoice profiles. Without OFFICE_* variables a demo office is used.
 
 Usage: uv run python -m scripts.seed          (APP_ENV must be 'dev')
 Passwords come from SEED_PASSWORD; if unset a random one is generated and printed once.
+SEED_CONTACT_PHONE gives the first client the tester's real WhatsApp number.
 """
 
 import os
@@ -12,15 +16,17 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from core.config import get_settings
+from core.config import Settings, get_settings
 from core.security.passwords import hash_password
-from database.models import Client, ClientContact, InvoiceProfile, Tenant, User
+from database.models import Client, ClientContact, InvoiceProfile, User
 from database.session import make_engine
 from modules.clients import service
+from modules.clients.phone import normalize_phone
 from modules.clients.schemas import ClientIn, ContactIn, ProfileIn
 from modules.clients.validation import make_valid_cnpj
+from scripts.bootstrap_office import bootstrap_office
 
-TENANT_CNPJ = make_valid_cnpj("000000000001")
+DEMO_CNPJ = make_valid_cnpj("000000000001")
 GESTOR_EMAIL = "gestor@demo.local"
 OPERADOR_EMAIL = "operador@demo.local"
 
@@ -45,28 +51,29 @@ CLIENTS = [
 ]  # fmt: skip
 
 
-def _get_or_create_user(session: Session, tenant: Tenant, nome: str, email: str, papel: str,
-                        password: str) -> tuple[User, bool]:  # fmt: skip
-    user = session.scalar(select(User).where(User.email == email))
-    if user:
-        return user, False
-    user = User(tenant_id=tenant.id, nome=nome, email=email, papel=papel,
-                hash_senha=hash_password(password))  # fmt: skip
-    session.add(user)
-    session.flush()
-    return user, True
-
-
-def run(session: Session, password: str) -> dict[str, int]:
-    tenant = session.scalar(select(Tenant).where(Tenant.cnpj == TENANT_CNPJ))
-    if tenant is None:
-        tenant = Tenant(nome="Escritório Demo", cnpj=TENANT_CNPJ)
-        session.add(tenant)
-        session.flush()
-    gestor, _ = _get_or_create_user(
-        session, tenant, "Gestor Demo", GESTOR_EMAIL, "gestor", password
+def with_demo_defaults(settings: Settings) -> Settings:
+    """Fill missing OFFICE_* values with the demo office (dev only)."""
+    return settings.model_copy(
+        update={
+            "office_name": settings.office_name or "Escritório Demo",
+            "office_cnpj": settings.office_cnpj or DEMO_CNPJ,
+            "office_gestor_email": settings.office_gestor_email or GESTOR_EMAIL,
+            "office_gestor_name": settings.office_gestor_name or "Gestor Demo",
+        }
     )
-    _get_or_create_user(session, tenant, "Operador Demo", OPERADOR_EMAIL, "operador", password)
+
+
+def run(
+    session: Session, password: str, *, settings: Settings, contact_phone: str | None = None
+) -> dict[str, int]:
+    result = bootstrap_office(session, with_demo_defaults(settings), password)
+    tenant, gestor = result.office, result.gestor
+    if not session.scalar(select(User).where(User.email == OPERADOR_EMAIL)):
+        session.add(
+            User(tenant_id=tenant.id, nome="Operador Demo", email=OPERADOR_EMAIL,
+                 papel="operador", hash_senha=hash_password(password))
+        )  # fmt: skip
+        session.flush()
 
     for i, (razao, base, ibge, uf, anexo, profiles) in enumerate(CLIENTS, start=1):
         cnpj = make_valid_cnpj(base)
@@ -80,6 +87,8 @@ def run(session: Session, password: str) -> dict[str, int]:
                          municipio_ibge=ibge, uf=uf, anexo_simples=anexo, opcao_ibs_cbs="no_das"),
             )  # fmt: skip
         phone = f"+5531999990{i:03d}"
+        if i == 1 and contact_phone:
+            phone = normalize_phone(contact_phone)  # the tester's real WhatsApp number
         if not session.scalar(select(ClientContact).where(ClientContact.telefone_e164 == phone)):
             contact = ContactIn(telefone=phone, nome="Contato", autorizado_a_solicitar=True)
             service.create_contact(session, gestor, client.id, contact)
@@ -107,13 +116,14 @@ def main() -> None:
     if settings.app_env != "dev":
         sys.exit("seed only runs with APP_ENV=dev")
     password = os.environ.get("SEED_PASSWORD") or secrets.token_urlsafe(12)
-    generated = "SEED_PASSWORD" not in os.environ
+    generated = not os.environ.get("SEED_PASSWORD")
+    contact_phone = os.environ.get("SEED_CONTACT_PHONE") or None
     engine = make_engine(settings.database_url.get_secret_value())
     with Session(engine) as session:
-        counts = run(session, password)
+        counts = run(session, password, settings=settings, contact_phone=contact_phone)
         session.commit()
     print(f"seed ok: {counts}")
-    print(f"login: {GESTOR_EMAIL} / {OPERADOR_EMAIL}")
+    print(f"login: {with_demo_defaults(settings).office_gestor_email} / {OPERADOR_EMAIL}")
     if generated:
         print(f"password (shown once, only applied to newly created users): {password}")
 

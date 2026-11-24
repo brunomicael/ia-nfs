@@ -9,7 +9,7 @@
 </head>
 <body hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'>
   <header>
-    <strong>Contábil AI</strong>
+    <strong>Contábil AI</strong>{% if office_name %} <span class="muted">· {{ office_name }}</span>{% endif %}
     {% if user %}
       {% if user.papel == "gestor" %}<a href="/panel/clients">Clientes</a>{% endif %}
       <span class="spacer"></span>

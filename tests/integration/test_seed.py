@@ -1,8 +1,12 @@
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from core.config import Settings
+from core.tenancy import get_office
 from database.models import Client, ClientContact, InvoiceProfile, Tenant, User
 from scripts.seed import GESTOR_EMAIL, run
+
+SETTINGS = Settings(_env_file=None, database_url="postgresql+psycopg://u:p@localhost/db")
 
 
 def counts(s: Session) -> tuple[int, ...]:
@@ -12,19 +16,43 @@ def counts(s: Session) -> tuple[int, ...]:
     )
 
 
-def test_seed_is_idempotent(session: Session) -> None:
-    run(session, "pw-teste-123")
-    session.flush()
+def test_seed_is_idempotent_with_a_single_office(session: Session) -> None:
+    run(session, "pw-teste-123", settings=SETTINGS)
     first = counts(session)
     assert first[:3] == (1, 2, 5)
     assert first[3] == 5 and first[4] >= 5
-    run(session, "outra-senha")
-    session.flush()
+    run(session, "outra-senha", settings=SETTINGS)
     assert counts(session) == first
+    assert get_office(session).nome == "Escritório Demo"  # exactly one office
 
 
 def test_seed_users_have_hashed_passwords(session: Session) -> None:
-    run(session, "pw-teste-123")
+    run(session, "pw-teste-123", settings=SETTINGS)
     user = session.scalar(select(User).where(User.email == GESTOR_EMAIL))
     assert user and user.papel == "gestor" and user.hash_senha.startswith("$argon2")
     assert "pw-teste-123" not in user.hash_senha
+
+
+def test_seed_uses_configured_office(session: Session) -> None:
+    custom = SETTINGS.model_copy(
+        update={
+            "office_name": "Contabilidade Real",
+            "office_cnpj": "11222333000181",
+            "office_gestor_email": "dono@real.com",
+        }
+    )
+    run(session, "pw-teste-123", settings=custom)
+    assert get_office(session).nome == "Contabilidade Real"
+    assert session.scalar(select(User).where(User.email == "dono@real.com"))
+
+
+def test_seed_contact_phone_goes_to_first_client(session: Session) -> None:
+    run(session, "pw", settings=SETTINGS, contact_phone="(31) 98888-7777")
+    contact = session.scalar(
+        select(ClientContact).where(ClientContact.telefone_e164 == "+5531988887777")
+    )
+    assert contact and contact.autorizado_a_solicitar
+    client = session.get(Client, contact.client_id)
+    assert client and client.razao_social == "Pinturas Silva Ltda"
+    run(session, "pw", settings=SETTINGS, contact_phone="(31) 98888-7777")
+    assert counts(session)[3] == 5

@@ -77,3 +77,27 @@ def test_session_secret_required_outside_dev() -> None:
         make(database_url=DB, app_env="prod")
     assert "SESSION_SECRET" in str(exc.value)
     assert make(database_url=DB, app_env="prod", session_secret="x" * 40)
+
+
+def test_office_settings_optional_and_empty_by_default() -> None:
+    s = make(database_url=DB)
+    assert (s.office_name, s.office_cnpj, s.office_gestor_email) == ("", "", "")
+
+
+def test_office_cnpj_normalized_and_validated() -> None:
+    assert make(database_url=DB, office_cnpj="11.222.333/0001-81").office_cnpj == "11222333000181"
+    with pytest.raises(ValidationError):
+        make(database_url=DB, office_cnpj="11.222.333/0001-82")
+
+
+def test_office_email_validated_and_lowercased() -> None:
+    assert (
+        make(database_url=DB, office_gestor_email=" Ana@X.com ").office_gestor_email == "ana@x.com"
+    )
+    with pytest.raises(ValidationError):
+        make(database_url=DB, office_gestor_email="sem-arroba")
+
+
+def test_office_password_is_masked() -> None:
+    s = make(database_url=DB, office_gestor_password="segredo-xyz")
+    assert "segredo-xyz" not in repr(s) + str(s.safe_summary())

@@ -32,6 +32,13 @@ class Settings(BaseSettings):
     anthropic_api_key_dev: SecretStr = SecretStr("")
     stt_enabled: bool = False
 
+    # Single test office (all optional: without them the bootstrap is skipped)
+    office_name: str = ""
+    office_cnpj: str = ""
+    office_gestor_name: str = "Gestor"
+    office_gestor_email: str = ""
+    office_gestor_password: SecretStr = SecretStr("")
+
     nfse_ambiente: str = ALLOWED_NFSE_AMBIENTE
     nfse_base_url: str = ""
     nfse_xsd_version: str = ""
@@ -51,6 +58,21 @@ class Settings(BaseSettings):
                 f"NFSE_AMBIENTE must be '{ALLOWED_NFSE_AMBIENTE}' in the MVP (got '{value}')"
             )
         return value
+
+    @field_validator("office_cnpj")
+    @classmethod
+    def _office_cnpj_valid(cls, value: str) -> str:
+        from modules.clients.validation import normalize_cnpj
+
+        return normalize_cnpj(value) if value.strip() else ""
+
+    @field_validator("office_gestor_email")
+    @classmethod
+    def _office_email_valid(cls, value: str) -> str:
+        email = value.strip().lower()
+        if email and ("@" not in email or email.startswith("@") or email.endswith("@")):
+            raise ValueError("OFFICE_GESTOR_EMAIL must be a valid e-mail")
+        return email
 
     @model_validator(mode="after")
     def _session_secret_required_outside_dev(self) -> "Settings":

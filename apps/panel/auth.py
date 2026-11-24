@@ -13,7 +13,7 @@ from core.audit import record
 from core.security.csrf import new_token
 from core.security.deps import current_user, verify_csrf
 from core.security.passwords import verify_password
-from database.models import User
+from database.models import Tenant, User
 from database.session import get_session
 
 router = APIRouter(prefix="/panel")
@@ -40,6 +40,8 @@ def login(
     request.session.clear()  # new session on login (prevents fixation)
     request.session["user_id"] = str(user.id)
     request.session["csrf"] = new_token()
+    office = session.get(Tenant, user.tenant_id)
+    request.session["office_name"] = office.nome if office else ""
     record(session, tenant_id=user.tenant_id, actor=str(user.id), acao="login",
            entidade="users", entidade_id=user.id)  # fmt: skip
     return RedirectResponse("/panel/", status_code=303)

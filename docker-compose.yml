@@ -5,6 +5,11 @@ x-app: &app
     DATABASE_URL: postgresql+psycopg://contabil:contabil@postgres:5432/contabil
     REDIS_URL: redis://redis:6379/0
     NFSE_AMBIENTE: ${NFSE_AMBIENTE:-producao_restrita}
+    OFFICE_NAME: ${OFFICE_NAME:-}
+    OFFICE_CNPJ: ${OFFICE_CNPJ:-}
+    OFFICE_GESTOR_NAME: ${OFFICE_GESTOR_NAME:-Gestor}
+    OFFICE_GESTOR_EMAIL: ${OFFICE_GESTOR_EMAIL:-}
+    OFFICE_GESTOR_PASSWORD: ${OFFICE_GESTOR_PASSWORD:-}
   depends_on:
     postgres:
       condition: service_healthy
@@ -14,7 +19,7 @@ x-app: &app
 services:
   api:
     <<: *app
-    command: sh -c "alembic upgrade head && uvicorn apps.api.main:app --host 0.0.0.0 --port 8000"
+    command: sh -c "alembic upgrade head && python -m scripts.bootstrap_office && uvicorn apps.api.main:app --host 0.0.0.0 --port 8000"
     ports:
       - "127.0.0.1:8000:8000"
     healthcheck:

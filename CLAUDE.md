@@ -36,7 +36,10 @@ Estas regras valem para todo o código. Se uma tarefa parecer exigir quebrá-las
 ## 3. Escopo do MVP
 
 ### Cenário de validação
-- 1 escritório contábil (tenant único, mas modelo de dados já com `tenant_id`).
+- 1 escritório contábil de teste (tenant único, mas modelo de dados já com `tenant_id`).
+  - Existe exatamente um escritório, criado por `python -m scripts.bootstrap_office` a partir das variáveis `OFFICE_*` (idempotente; recusa um segundo escritório).
+  - Código com usuário logado usa `user.tenant_id`; código **sem usuário** (webhook, worker, IA) obtém o escritório por `core.tenancy.get_office(session)`, que falha se houver 0 ou mais de 1.
+  - Não criar telas, rotas ou lógica de gestão de escritórios.
 - Até 5 clientes cadastrados.
 - 1 ou mais modelos de nota (`invoice_profiles`) por cliente.
 - 1 número integrado ao WhatsApp Business Cloud API.
@@ -505,12 +508,13 @@ Portão de qualidade local: `scripts/check.sh` (ruff + mypy + pytest). Setup: `R
 - Cadastros: `modules/clients/` (`validation.py` CNPJ/UF/IBGE/alíquota, `phone.py` E.164, `schemas.py`, `service.py` com isolamento por tenant, 404/409 e auditoria). API JSON em `apps/api/routers/clients.py`; painel Jinja2 em `apps/panel/` (rotas `auth.py`, `clients.py`, templates, `static/` com htmx local).
 - API: `apps/api/main.py` + `routers/health.py`, `session.py`, `clients.py`; worker RQ em `apps/worker/main.py`.
 - Convenções do código: e-mails de usuário em minúsculas; CNPJ sem máscara; alíquota de ISS em percentual (0–5, `Decimal`); telefone único por escritório; clientes/perfis são desativados, não apagados.
-- Dev: `SEED_PASSWORD=... uv run python -m scripts.seed` (só `APP_ENV=dev`) cria gestor/operador demo, 5 clientes, contatos e perfis.
+- Escritório único: `core/tenancy.py` (`get_office`), `scripts/bootstrap_office.py` (`bootstrap_office`, roda no start do container `api`; variáveis `OFFICE_*`); `/health` informa `office` (`ok`/`not_configured`); o painel mostra o nome do escritório.
+- Dev: `SEED_PASSWORD=... [SEED_CONTACT_PHONE=...] uv run python -m scripts.seed` (só `APP_ENV=dev`) reutiliza o bootstrap e cria operador demo, 5 clientes, contatos e perfis; `SEED_CONTACT_PHONE` vira o contato autorizado do primeiro cliente (teste real via WhatsApp).
 - Testes: `tests/unit` (sem serviços) e `tests/integration` (PostgreSQL/Redis do Compose; `docker compose up -d postgres redis`; fixtures `engine`, `session`, `app_client`).
 - Comandos: `uv sync`, `scripts/check.sh`, `uv run alembic upgrade head`, `docker compose up -d --build`.
 - Todo trabalho novo segue o ciclo OpenSpec acima; ao concluir uma etapa, atualizar esta seção e o status.
 
-**Status:** etapas 1 e 2 concluídas · próxima: etapa 3 (WhatsApp entrada).
+**Status:** etapas 1 e 2 concluídas; ajuste de escritório único (`mvp-escritorio-unico`) aplicado · próxima: etapa 3 (WhatsApp entrada).
 
 ## 15. Convenções
 
