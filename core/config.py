@@ -1,0 +1,66 @@
+"""Application settings loaded from environment variables (and an optional .env file)."""
+
+from functools import lru_cache
+from typing import Any
+
+from pydantic import SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ALLOWED_NFSE_AMBIENTE = "producao_restrita"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    app_env: str = "dev"
+    database_url: SecretStr
+    redis_url: SecretStr = SecretStr("redis://localhost:6379/0")
+
+    whatsapp_phone_number_id: str = ""
+    whatsapp_access_token: SecretStr = SecretStr("")
+    whatsapp_app_secret: SecretStr = SecretStr("")
+    whatsapp_verify_token: SecretStr = SecretStr("")
+    whatsapp_template_documento_pronto: str = ""
+    manager_notify_phone: str = ""
+
+    llm_provider_default: str = "anthropic"
+    llm_model_primary_default: str = "claude-haiku-5-5"
+    llm_model_fallback_default: str = "claude-sonnet-5-5"
+    llm_confidence_threshold: float = 0.80
+    anthropic_api_key_dev: SecretStr = SecretStr("")
+    stt_enabled: bool = False
+
+    nfse_ambiente: str = ALLOWED_NFSE_AMBIENTE
+    nfse_base_url: str = ""
+    nfse_xsd_version: str = ""
+    certs_dir: str = "/run/secrets/certs"
+
+    danfse_url: str = ""
+    rtc_simples_url: str = ""
+    rtc_simples_profile: str = "offline"
+    rtc_timeout_seconds: float = 5.0
+    storage_dir: str = "/data/documents"
+
+    @field_validator("nfse_ambiente")
+    @classmethod
+    def _only_restricted_environment(cls, value: str) -> str:
+        if value != ALLOWED_NFSE_AMBIENTE:
+            raise ValueError(
+                f"NFSE_AMBIENTE must be '{ALLOWED_NFSE_AMBIENTE}' in the MVP (got '{value}')"
+            )
+        return value
+
+    def safe_summary(self) -> dict[str, Any]:
+        """Settings for logging: secrets are masked, database credentials are dropped."""
+        summary: dict[str, Any] = {}
+        for name, value in self.model_dump().items():
+            if isinstance(value, SecretStr):
+                summary[name] = "***" if value.get_secret_value() else ""
+            else:
+                summary[name] = value
+        return summary
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

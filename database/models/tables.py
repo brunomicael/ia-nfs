@@ -1,0 +1,230 @@
+"""All MVP tables (CLAUDE.md section 7)."""
+
+import uuid
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    Date,
+    DateTime,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
+from sqlalchemy.orm import Mapped, mapped_column
+
+from database.base import Base, StandardColumns, check_in, register_tenant_listener
+
+E164 = r"^\+[1-9][0-9]{7,14}$"
+
+Money = Numeric(14, 2)
+JSON = JSONB
+
+
+class Tenant(StandardColumns, Base):
+    __tablename__ = "tenants"
+    nome: Mapped[str] = mapped_column(String(200))
+    cnpj: Mapped[str] = mapped_column(String(14))
+
+
+register_tenant_listener(Tenant)
+
+
+class TenantSettings(StandardColumns, Base):
+    __tablename__ = "tenant_settings"
+    llm_provider: Mapped[str] = mapped_column(String(30), default="anthropic")
+    llm_api_key_ref: Mapped[str | None] = mapped_column(String(300))  # reference only
+    llm_key_last4: Mapped[str | None] = mapped_column(String(4))
+    llm_model_primary: Mapped[str | None] = mapped_column(String(100))
+    llm_model_fallback: Mapped[str | None] = mapped_column(String(100))
+    llm_fallback_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    llm_monthly_token_cap: Mapped[int | None] = mapped_column(BigInteger)
+    llm_confidence_threshold: Mapped[Decimal] = mapped_column(
+        Numeric(3, 2), default=Decimal("0.80")
+    )
+
+
+class User(StandardColumns, Base):
+    __tablename__ = "users"
+    __table_args__ = (
+        check_in("papel", ("gestor", "operador"), "ck_users_papel"),
+        UniqueConstraint("email", name="uq_users_email"),
+    )
+    nome: Mapped[str] = mapped_column(String(200))
+    email: Mapped[str] = mapped_column(String(320))
+    hash_senha: Mapped[str] = mapped_column(String(255))
+    papel: Mapped[str] = mapped_column(String(20))
+
+
+class Client(StandardColumns, Base):
+    __tablename__ = "clients"
+    __table_args__ = (
+        check_in(
+            "opcao_ibs_cbs",
+            ("no_das", "regime_regular", "nao_informado"),
+            "ck_clients_opcao_ibs_cbs",
+        ),
+    )
+    cnpj: Mapped[str] = mapped_column(String(14))
+    razao_social: Mapped[str] = mapped_column(String(200))
+    nome_contato: Mapped[str | None] = mapped_column(String(200))
+    regime_tributario: Mapped[str] = mapped_column(String(40))
+    municipio_ibge: Mapped[str] = mapped_column(String(7))
+    uf: Mapped[str] = mapped_column(String(2))
+    inscricao_municipal: Mapped[str | None] = mapped_column(String(30))
+    anexo_simples: Mapped[str | None] = mapped_column(String(10))
+    opcao_ibs_cbs: Mapped[str] = mapped_column(String(20), default="nao_informado")
+    situacao: Mapped[str] = mapped_column(String(30), default="ativo")
+
+
+class ClientContact(StandardColumns, Base):
+    __tablename__ = "client_contacts"
+    __table_args__ = (CheckConstraint(f"telefone_e164 ~ '{E164}'", name="ck_contacts_e164"),)
+    client_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("clients.id"), index=True)
+    telefone_e164: Mapped[str] = mapped_column(String(16), index=True)
+    nome: Mapped[str | None] = mapped_column(String(200))
+    autorizado_a_solicitar: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class InvoiceProfile(StandardColumns, Base):
+    __tablename__ = "invoice_profiles"
+    client_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("clients.id"), index=True)
+    nome: Mapped[str] = mapped_column(String(200))
+    palavras_chave: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    cod_servico_nacional: Mapped[str] = mapped_column(String(20))
+    cod_tributacao_municipal: Mapped[str | None] = mapped_column(String(20))
+    nbs: Mapped[str | None] = mapped_column(String(20))
+    descricao_padrao: Mapped[str] = mapped_column(Text)
+    aliquota_iss: Mapped[Decimal] = mapped_column(Numeric(7, 4))
+    retencao_iss: Mapped[bool] = mapped_column(Boolean, default=False)
+    tomador_padrao: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    ativo: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class ClientCredential(StandardColumns, Base):
+    __tablename__ = "client_credentials"
+    __table_args__ = (check_in("tipo", ("a1",), "ck_credentials_tipo"),)
+    client_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("clients.id"), index=True)
+    tipo: Mapped[str] = mapped_column(String(10), default="a1")
+    referencia_segredo: Mapped[str] = mapped_column(String(500))  # reference only
+    validade: Mapped[date | None] = mapped_column(Date)
+    ativo: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class Conversation(StandardColumns, Base):
+    __tablename__ = "conversations"
+    __table_args__ = (CheckConstraint(f"telefone ~ '{E164}'", name="ck_conversations_e164"),)
+    client_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("clients.id"), index=True)
+    telefone: Mapped[str] = mapped_column(String(16), index=True)
+    ultima_mensagem_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Message(StandardColumns, Base):
+    __tablename__ = "messages"
+    __table_args__ = (
+        UniqueConstraint("wa_message_id", name="uq_messages_wa_message_id"),
+        check_in("direcao", ("in", "out"), "ck_messages_direcao"),
+    )
+    conversation_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("conversations.id"), index=True)
+    wa_message_id: Mapped[str] = mapped_column(String(200))
+    direcao: Mapped[str] = mapped_column(String(3))
+    tipo: Mapped[str] = mapped_column(String(30))
+    conteudo: Mapped[str | None] = mapped_column(Text)
+    payload_bruto: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+
+
+class ServiceRequest(StandardColumns, Base):
+    __tablename__ = "service_requests"
+    client_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("clients.id"), index=True)
+    message_ids: Mapped[list[uuid.UUID]] = mapped_column(ARRAY(UUID(as_uuid=True)), default=list)
+    intent: Mapped[str | None] = mapped_column(String(50))
+    extracted: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    confidence: Mapped[Decimal | None] = mapped_column(Numeric(4, 3))
+    status: Mapped[str] = mapped_column(String(40), default="received", index=True)
+    missing_fields: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    review_notes: Mapped[str | None] = mapped_column(Text)
+
+
+class LlmCall(StandardColumns, Base):
+    __tablename__ = "llm_calls"
+    request_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("service_requests.id"), index=True
+    )
+    provider: Mapped[str] = mapped_column(String(30))
+    modelo: Mapped[str] = mapped_column(String(100))
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    latencia_ms: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(30))
+    erro: Mapped[str | None] = mapped_column(Text)
+
+
+class NfseDraft(StandardColumns, Base):
+    __tablename__ = "nfse_drafts"
+    request_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("service_requests.id"), index=True)
+    profile_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("invoice_profiles.id"))
+    valor: Mapped[Decimal] = mapped_column(Money)
+    descricao: Mapped[str | None] = mapped_column(Text)
+    tomador: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    competencia: Mapped[date | None] = mapped_column(Date)
+    dps_xml: Mapped[str | None] = mapped_column(Text)
+    validation_errors: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    versao: Mapped[int] = mapped_column(Integer, default=1)
+
+
+class TaxCalculation(StandardColumns, Base):
+    __tablename__ = "tax_calculations"
+    __table_args__ = (
+        check_in("status", ("ok", "erro", "indisponivel"), "ck_tax_calculations_status"),
+    )
+    request_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("service_requests.id"), index=True)
+    draft_versao: Mapped[int] = mapped_column(Integer)
+    calculadora: Mapped[str] = mapped_column(String(30), default="rtc-simples")
+    versao_app: Mapped[str | None] = mapped_column(String(50))
+    versao_base: Mapped[str | None] = mapped_column(String(50))
+    data_referencia: Mapped[date | None] = mapped_column(Date)
+    request_payload: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    response_payload: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(20))
+    alertas: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+
+
+class Document(StandardColumns, Base):
+    __tablename__ = "documents"
+    __table_args__ = (check_in("tipo", ("dps_xml", "nfse_xml", "danfse_pdf"), "ck_documents_tipo"),)
+    request_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("service_requests.id"), index=True)
+    tipo: Mapped[str] = mapped_column(String(20))
+    caminho: Mapped[str] = mapped_column(String(500))
+    sha256: Mapped[str] = mapped_column(String(64))
+    chave_acesso: Mapped[str | None] = mapped_column(String(60))
+    origem: Mapped[str | None] = mapped_column(String(50))
+
+
+class Approval(StandardColumns, Base):
+    __tablename__ = "approvals"
+    __table_args__ = (
+        check_in("acao", ("approve_emission", "approve_send", "reject"), "ck_approvals_acao"),
+    )
+    request_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("service_requests.id"), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    acao: Mapped[str] = mapped_column(String(20))
+    payload_snapshot: Mapped[dict[str, Any]] = mapped_column(JSON)
+    usado: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class AuditLog(StandardColumns, Base):
+    __tablename__ = "audit_logs"
+    actor: Mapped[str] = mapped_column(String(64))  # 'system' | 'llm' | user_id
+    acao: Mapped[str] = mapped_column(String(100))
+    entidade: Mapped[str] = mapped_column(String(50))
+    entidade_id: Mapped[str | None] = mapped_column(String(64))
+    detalhes: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    resultado: Mapped[str | None] = mapped_column(String(30))

@@ -1,0 +1,578 @@
+# CLAUDE.md — MVP Agente Contábil WhatsApp
+
+> Instruções para o Claude Code implementar o MVP. Leia este arquivo inteiro antes de escrever código.
+> Fonte: documento "Arquitetura completa — Agente de Automação Contábil com IA" (seção 14 define o escopo do MVP).
+
+---
+
+## 1. O que estamos construindo
+
+Uma aplicação que **recebe solicitações de clientes de um escritório contábil pelo WhatsApp**, identifica o cliente, interpreta o pedido com IA, **prepara** o trabalho fiscal (no MVP: NFS-e) e coloca tudo numa **fila de revisão do gestor da contabilidade**.
+
+O gestor revisa, corrige, aprova e só então algo é emitido e/ou enviado ao cliente.
+
+**A IA interpreta. O software executa com regras explícitas. O gestor decide.**
+
+---
+
+## 2. Regras invioláveis (leia antes de qualquer outra coisa)
+
+Estas regras valem para todo o código. Se uma tarefa parecer exigir quebrá-las, pare e pergunte.
+
+1. **Nada é enviado ao cliente automaticamente.** Nenhuma mensagem, PDF, XML ou confirmação sai para o número do cliente sem uma ação explícita do gestor no painel (`POST /requests/{id}/send`). Isso inclui saudações, "recebemos seu pedido" e perguntas de esclarecimento.
+   - Implementar como **guarda técnica**, não só convenção: o único caminho de código que chama a API de envio do WhatsApp para um cliente é `modules/delivery/send_to_client()`, que exige `approval_id` válido e não usado. Teste automatizado deve garantir isso.
+   - Mensagens automáticas só podem ir para o **número do gestor** (notificações internas), se configurado.
+2. **Nenhuma NFS-e é emitida sem aprovação do gestor.** O sistema prepara e valida a DPS; a transmissão à API Nacional só ocorre após `approve`.
+3. **MVP emite apenas em Produção Restrita** (homologação da NFS-e Nacional). A URL de produção não deve existir no código do MVP; o ambiente vem de variável e o valor `producao` deve ser rejeitado na inicialização.
+4. **A IA nunca escolhe código de serviço, NBS, alíquota ou retenção.** Esses dados vêm exclusivamente do `invoice_profile` cadastrado. Se a IA não conseguir mapear o pedido para um perfil existente com confiança, a solicitação vai ao gestor como `needs_human`.
+5. **A IA não acessa** banco de produção, certificados, senhas ou arquivos diretamente. Ela só chama as ferramentas listadas na seção 8.
+6. **Toda ação é auditada** (`audit_logs`): quem, o quê, quando, payload resumido, resultado.
+7. **Segredos nunca em código, log ou prompt.** Certificado A1 e senhas ficam fora do banco (ver seção 11).
+8. **A prévia de CBS/IBS é só informativa no MVP.** O resultado da Calculadora RTC – Simples Nacional aparece para o gestor na revisão, mas **nunca altera** valores, alíquotas ou grupos da DPS. Falha da calculadora não bloqueia a solicitação: mostra "prévia indisponível" e segue o fluxo.
+9. **A IA não calcula tributo.** Nenhum número de CBS/IBS vem do LLM; só da calculadora oficial.
+
+---
+
+## 3. Escopo do MVP
+
+### Cenário de validação
+- 1 escritório contábil (tenant único, mas modelo de dados já com `tenant_id`).
+- Até 5 clientes cadastrados.
+- 1 ou mais modelos de nota (`invoice_profiles`) por cliente.
+- 1 número integrado ao WhatsApp Business Cloud API.
+- 1 fluxo fiscal executado de ponta a ponta: **emissão de NFS-e**.
+
+### Dentro do escopo
+| # | Funcionalidade |
+|---|---|
+| F1 | Recebimento de mensagens via webhook do WhatsApp |
+| F2 | Identificação automática do cliente pelo telefone |
+| F3 | Interpretação da solicitação com IA (intenção + campos) |
+| F4 | Cadastro de clientes e modelos fiscais (painel) |
+| F5 | Preparação e validação da DPS (XML + XSD) |
+| F6 | Fila de revisão do gestor (painel) — editar, aprovar, rejeitar |
+| F7 | Emissão da NFS-e em Produção Restrita após aprovação |
+| F8 | Geração do DANFSe (PDF) via gerador oficial |
+| F9 | Envio ao cliente pelo WhatsApp **somente** por ação do gestor |
+| F10 | Auditoria e histórico por solicitação |
+| F11 | Prévia informativa de CBS/IBS via Calculadora RTC – Simples Nacional (código aberto da Receita) |
+
+### Fora do escopo (não implementar)
+- Declaração de faturamento automática (e-CAC / PGDAS-D).
+- Recálculo de guias e parcelamentos.
+- Múltiplos tenants em operação, billing, onboarding de escritórios.
+- Emissão autônoma sem aprovação.
+- Ambiente de produção da NFS-e.
+- Calculadora RTC – Regime Regular (só interface preparada; ver seção 9.3).
+- Uso do resultado da RTC para preencher grupos de IBS/CBS na DPS (fase seguinte).
+
+**Pedidos fora do escopo** (ex.: "preciso da declaração de faturamento", "atualiza meu DAS") devem ser **reconhecidos e registrados** como solicitação com a intenção correta e status `needs_human`, aparecendo na fila do gestor para tratamento manual. Nada é executado.
+
+---
+
+## 4. Stack
+
+| Camada | Tecnologia |
+|---|---|
+| Linguagem | Python 3.12 |
+| API | FastAPI + Uvicorn |
+| ORM / migrações | SQLAlchemy 2 + Alembic |
+| Banco | PostgreSQL 16 |
+| Fila / sessões / dedup | Redis (fila simples com RQ ou `arq`) |
+| IA | Interface `LLMProvider` com implementação **Anthropic Claude API (padrão)**, usando a **chave de API do próprio escritório** (modelo BYOK — ver 8.6). OpenAI e Ollama ficam como implementações alternativas. SDK: `anthropic` (Python) |
+| Validação | Pydantic v2 |
+| XML | `lxml` (montagem + validação XSD) + `signxml` (assinatura XMLDSig) |
+| HTTP | `httpx` (mTLS com certificado A1 para a API NFS-e) |
+| Painel do gestor | Server-side simples: FastAPI + Jinja2 + HTMX (sem SPA no MVP) |
+| Armazenamento | Sistema de arquivos local com interface `DocumentStorage` (S3 depois) |
+| Serviços oficiais (Receita, licença MIT) | Gerador DANFSe (Go, container `danfse`) e Calculadora RTC – Simples Nacional (Java + Spring Boot + SQLite, container `rtc-simples`) |
+| Orquestração local | Docker Compose |
+| Testes | pytest, pytest-asyncio, respx (mock HTTP), testcontainers ou Postgres do compose |
+| Lint / tipos | ruff, mypy |
+
+> O painel em Next.js previsto na arquitetura completa fica para depois do MVP. Para validar o fluxo, Jinja2 + HTMX é suficiente e mais rápido.
+
+---
+
+## 5. Arquitetura do MVP
+
+```
+Cliente (WhatsApp)
+      │  mensagem
+      ▼
+Meta Cloud API ──► POST /webhooks/whatsapp ──► valida assinatura, dedup (Redis)
+                                                   │
+                                                   ▼
+                                       grava message + enfileira job
+                                                   │
+                                                   ▼
+                                  WORKER: pipeline da solicitação
+                                   1. identificar cliente (telefone)
+                                   2. carregar contexto (cliente, perfis, histórico)
+                                   3. LLM → JSON estruturado (intenção + campos)
+                                   4. validar regras de negócio
+                                   5. se NFS-e: montar DPS + validar XSD
+                                   5b. prévia CBS/IBS → Calculadora RTC Simples
+                                       (informativa; falha não bloqueia)
+                                   6. status = awaiting_review
+                                   7. notificar gestor (opcional)
+                                                   │
+                                                   ▼
+                            PAINEL DO GESTOR (fila de revisão)
+                     revisar / editar campos / aprovar / rejeitar
+                                                   │ aprovar
+                                                   ▼
+                    WORKER: assinar DPS → API NFS-e (Produção Restrita)
+                          → salvar XML da NFS-e → DANFSe (PDF)
+                          → status = ready_to_send
+                                                   │
+                                                   ▼
+                     Gestor revisa PDF e clica "Enviar ao cliente"
+                                                   │
+                                                   ▼
+                        send_to_client() → WhatsApp → status = sent
+```
+
+Containers do `docker-compose.yml`: `api`, `worker`, `postgres`, `redis`, `danfse`, `rtc-simples`.
+
+---
+
+## 6. Estrutura do repositório
+
+```
+contabil-ai/
+├── CLAUDE.md
+├── docker-compose.yml
+├── pyproject.toml
+├── .env.example
+├── apps/
+│   ├── api/                 # FastAPI: main.py, routers/, deps/
+│   ├── worker/              # jobs da fila
+│   └── panel/               # templates Jinja2 + rotas do painel do gestor
+├── core/
+│   ├── ai/                  # LLMProvider, prompts, schemas de saída, tool router
+│   ├── workflow/            # máquina de estados da solicitação
+│   ├── security/            # auth do painel, credenciais, guarda de envio
+│   └── audit/
+├── modules/
+│   ├── whatsapp/            # webhook, parser de eventos, cliente da Cloud API
+│   ├── clients/             # clientes, contatos, perfis fiscais
+│   ├── requests/            # service_requests
+│   ├── nfse/                # dps_builder, xsd_validator, signer, nfse_client, response_handler
+│   ├── danfse/              # cliente HTTP do gerador oficial
+│   ├── rtc/                 # RtcCalculator: SimplesNacionalRtcClient + NullRtcCalculator
+│   ├── delivery/            # send_to_client() — único ponto de envio ao cliente
+│   └── documents/           # DocumentStorage
+├── database/
+│   ├── models/
+│   └── migrations/
+├── resources/
+│   └── nfse/xsd/            # XSDs oficiais da NFS-e Nacional (versão fixada)
+├── government/              # código oficial da Receita, sem modificações
+│   ├── calculadora-rtc-simples-nacional/   # git submodule fixado em tag/commit
+│   └── calculadora-rtc-gerador-danfse/     # git submodule fixado em tag/commit
+├── scripts/                 # seed de dados de teste
+└── tests/
+    ├── unit/
+    ├── integration/
+    └── fixtures/            # mensagens WhatsApp de exemplo, XMLs de exemplo
+```
+
+---
+
+## 7. Modelo de dados (MVP)
+
+Todas as tabelas têm `id`, `tenant_id`, `created_at`, `updated_at`.
+
+| Tabela | Campos principais |
+|---|---|
+| `tenants` | nome, cnpj |
+| `tenant_settings` | llm_provider (`anthropic` padrão), llm_api_key_ref (referência no `CredentialStore`), llm_key_last4, llm_model_primary, llm_model_fallback, llm_fallback_enabled, llm_monthly_token_cap, llm_confidence_threshold |
+| `llm_calls` | request_id, provider, modelo, input_tokens, output_tokens, latencia_ms, status, erro |
+| `users` | nome, email, hash_senha, papel (`gestor`, `operador`) |
+| `clients` | cnpj, razao_social, nome_contato, regime_tributario, municipio_ibge, uf, inscricao_municipal, anexo_simples, opcao_ibs_cbs (`no_das` / `regime_regular` / `nao_informado`), situacao |
+| `client_contacts` | client_id, telefone_e164, nome, autorizado_a_solicitar (bool) |
+| `invoice_profiles` | client_id, nome, palavras_chave[], cod_servico_nacional, cod_tributacao_municipal, nbs, descricao_padrao, aliquota_iss, retencao_iss, tomador_padrao (json, opcional), ativo |
+| `client_credentials` | client_id, tipo (`a1`), referencia_segredo (caminho/ID no cofre), validade, ativo |
+| `conversations` | client_id (nullable), telefone, ultima_mensagem_em |
+| `messages` | conversation_id, wa_message_id (unique), direcao (`in`/`out`), tipo, conteudo, payload_bruto |
+| `service_requests` | client_id, message_ids[], intent, extracted (json), confidence, status, missing_fields[], review_notes |
+| `nfse_drafts` | request_id, profile_id, valor, descricao, tomador (json), competencia, dps_xml, validation_errors[], versao |
+| `tax_calculations` | request_id, draft_versao, calculadora (`rtc-simples`), versao_app, versao_base, data_referencia, request_payload, response_payload, status (`ok` / `erro` / `indisponivel`), alertas[] |
+| `documents` | request_id, tipo (`dps_xml`, `nfse_xml`, `danfse_pdf`), caminho, sha256, chave_acesso, origem |
+| `approvals` | request_id, user_id, acao (`approve_emission`, `approve_send`, `reject`), payload_snapshot, usado (bool) |
+| `audit_logs` | actor (`system`/`llm`/user_id), acao, entidade, entidade_id, detalhes (json), resultado |
+
+Regras:
+- `messages.wa_message_id` único → idempotência do webhook.
+- `approvals.payload_snapshot` guarda exatamente o que foi aprovado (valor, perfil, tomador, hash do XML). Se o rascunho mudar depois da aprovação, a aprovação perde validade.
+- Telefone sempre em E.164 (`+5531999999999`). Normalizar na entrada.
+
+---
+
+## 8. Camada de IA
+
+### 8.1. Intenções
+```python
+INTENTS = [
+    "emitir_nota_fiscal",  # executado no MVP (até a fila de revisão)
+    "declaracao_faturamento",  # só registrar → needs_human
+    "recalcular_guia",  # só registrar → needs_human
+    "atualizar_parcelamento",  # só registrar → needs_human
+    "consultar_documento",  # só registrar → needs_human
+    "consultar_solicitacao",  # só registrar → needs_human
+    "atendimento_humano",
+    "fora_de_contexto",
+]
+```
+
+### 8.2. Saída obrigatória do LLM (validada por Pydantic)
+```json
+{
+  "intent": "emitir_nota_fiscal",
+  "service_profile_hint": "pintura",
+  "amount": 1500.00,
+  "description_extra": null,
+  "tomador": {"documento": null, "nome": null},
+  "competence": null,
+  "missing_fields": ["tomador.documento"],
+  "confidence": 0.93,
+  "summary_for_manager": "Cliente pede NFS-e de R$ 1.500,00 por serviço de pintura. Tomador não informado."
+}
+```
+- Usar **structured outputs da Claude API**: parâmetro `output_config.format` com `type: "json_schema"` gerado a partir do modelo Pydantic (ou os helpers do SDK `anthropic`). A resposta válida vem em `response.content[0].text`. Usar modelos Pydantic aninhados em vez de `dict` livre. Mesmo assim, validar de novo com Pydantic no backend; se não validar, 1 nova tentativa; depois disso → `needs_human`.
+- `amount` é extraído pelo LLM **e** reconferido por parser determinístico (regex de valores em R$). Divergência → `needs_human` com alerta.
+- `service_profile_hint` é casado com `invoice_profiles` por código (palavras-chave + similaridade). O LLM recebe a lista de perfis do cliente e deve escolher **um ID existente ou nenhum**.
+- `confidence < 0.80` → `needs_human`.
+
+### 8.3. Ferramentas que a IA pode chamar
+```python
+TOOLS = [
+    "get_client_profile",
+    "get_invoice_profiles",
+    "prepare_nfse_draft",  # cria/atualiza rascunho, nunca transmite
+    "get_request_status",
+    "flag_for_manager",  # encaminha com motivo
+]
+```
+Não existem ferramentas de emissão ou envio disponíveis para a IA. Essas ações só são acionadas pelo painel.
+
+### 8.4. Contexto
+- Memória do cliente: cadastro + perfis (PostgreSQL).
+- Memória da conversa: últimas N mensagens do telefone (padrão 10) + solicitações abertas.
+- Mensagens em sequência curta (ex.: 3 mensagens em 60 s) são agrupadas numa única solicitação (janela configurável em Redis).
+- Não depender do histórico do modelo para nada fiscal.
+
+### 8.5. Mensagens não textuais
+- Áudio: a Claude API não transcreve áudio. Usar uma interface separada `SpeechToText` (implementação local com `faster-whisper`, modelo pequeno) e tratar a transcrição como texto; guardar mídia original. Se o STT estiver desligado → `needs_human`.
+- Imagem/documento: armazenar e anexar à solicitação; não interpretar no MVP → `needs_human`. (O Claude lê imagens e PDFs; fica para a fase seguinte.)
+
+### 8.6. Modelo: Claude API com a chave do escritório (BYOK)
+Recomendação do sistema: cada escritório (tenant) usa **a sua própria chave da Claude API** (console da Anthropic). O custo de IA fica na conta do escritório, e a plataforma não revende tokens.
+
+**Modelos**
+| Uso | Modelo padrão | Observação |
+|---|---|---|
+| Classificação de intenção + extração de campos | `claude-haiku-5-5` | Rápido e barato; suficiente para o volume do MVP |
+| Reprocessamento quando a 1ª tentativa falha na validação ou fica abaixo do limiar de confiança | `claude-sonnet-5-5` | Escalonamento automático, 1 vez por solicitação; desligável por tenant |
+- Modelos configuráveis por tenant (`tenant_settings.llm_model_primary` / `llm_model_fallback`). Nunca fixar o nome do modelo no código.
+- `temperature` baixa, `max_tokens` limitado (ex.: 1024). Prompt de sistema e lista de perfis do cliente com *prompt caching* quando o volume justificar.
+
+**Configuração da chave no painel** (só papel `gestor`)
+- Tela "Configurações → Inteligência artificial": gestor cola a chave, o sistema faz uma chamada de teste mínima e mostra "chave válida" ou o erro. Depois de salva, a chave **nunca é exibida de novo** (só os 4 últimos caracteres).
+- A chave vai para o `CredentialStore` (mesmo tratamento do certificado A1: fora do PostgreSQL, criptografada); o banco guarda só a referência.
+- Sem chave configurada ou chave inválida → o pipeline não chama IA; todas as solicitações vão para a fila como `needs_human` com o aviso "IA não configurada". O sistema continua funcionando.
+- Erros da API (limite de taxa, saldo insuficiente, indisponibilidade): retentativa com backoff para 429/5xx; persistindo → `needs_human` + alerta no painel para o gestor.
+
+**Custo e transparência**
+- Registrar em `llm_calls` por chamada: tenant, request_id, modelo, tokens de entrada/saída (campo `usage` da resposta), latência, status. Painel mostra consumo do mês por modelo.
+- Limite mensal opcional de tokens por tenant (`tenant_settings.llm_monthly_token_cap`); ao atingir → `needs_human` + alerta.
+
+**Dados enviados ao modelo (LGPD)**
+- Enviar só o necessário: texto da mensagem, nome fantasia do cliente, lista de perfis (nome + palavras-chave). Não enviar CNPJ/CPF completos de tomadores, certificados, senhas nem histórico fiscal.
+- Registrar no termo de uso do escritório que o processamento de IA ocorre na conta Anthropic do próprio escritório.
+
+---
+
+## 9. Integrações externas
+
+### 9.1. WhatsApp Business Cloud API
+- Webhook `GET` (verificação com `hub.verify_token`) e `POST` (eventos).
+- Validar `X-Hub-Signature-256` com o App Secret. Requisição inválida → 401, sem processar.
+- Responder 200 rápido; processamento no worker.
+- Ignorar eventos de status (`sent`, `delivered`, `read`) para fins de solicitação, mas registrá-los em `messages` para rastrear entregas feitas pelo gestor.
+- Número desconhecido: criar `conversation` sem cliente e uma solicitação `unknown_sender` na fila do gestor. **Não responder.**
+- Envio (apenas via `send_to_client`): texto + documento (PDF). Considerar a janela de 24 h de atendimento da Meta: fora dela, o envio exige *template* aprovado. O painel deve mostrar se a janela está aberta e, se fechada, usar o template configurado (`TEMPLATE_DOCUMENTO_PRONTO`).
+
+### 9.2. NFS-e Nacional (Produção Restrita)
+- Seguir o Manual de Contribuintes da API do Emissor Público e os XSDs da documentação atual (gov.br/nfse → Biblioteca → Documentação técnica). Fixar a versão dos XSDs em `resources/nfse/xsd/` e registrar a versão no README.
+- Fluxo: montar DPS → validar XSD → assinar (XMLDSig, certificado A1 do contribuinte ou procurador) → enviar com mTLS → tratar resposta (autorizada / rejeitada com códigos) → baixar/guardar XML da NFS-e.
+- Pré-requisito externo: credenciamento do contribuinte para uso da API no Painel do Contribuinte. Sem isso, o módulo deve funcionar até "DPS válida" e o status fica `blocked_credentialing`.
+- Numeração da DPS (série/número) controlada pelo sistema por cliente, com lock para evitar duplicidade.
+- Rejeição da API: gravar códigos/mensagens, status `emission_error`, voltar para a fila do gestor com o erro legível.
+- Idempotência: nunca reenviar uma DPS sem antes consultar se já foi autorizada.
+
+### 9.3. Calculadora RTC – Simples Nacional (Receita Federal) — prévia informativa
+Código aberto publicado pela Receita no GitHub (Portaria Cotec nº 342/2026, licença MIT): API REST que calcula CBS e IBS das operações de optantes do Simples Nacional (NFS-e, NF-e, NFC-e) e consulta atividades vigentes por data e anexo.
+
+**Implantação**
+- Repositório como submodule em `government/calculadora-rtc-simples-nacional`, **fixado numa tag/commit**. Não modificar o código; manter `LICENSE` e créditos à Receita Federal. Registrar a versão usada no README e em `tax_calculations.versao_app`.
+- Container `rtc-simples` construído a partir do Dockerfile/instruções do README oficial. Seguir o README para versão do Java (o documento de arquitetura cita Java 25; leituras de terceiros citam Java 21 — vale o README da tag fixada).
+- Usar o **perfil offline** (SQLite somente leitura), que exige gerar a base antes. Criar `scripts/build_rtc_simples.sh` que gera a base e a imagem. Se a geração da base for inviável no ambiente local, usar temporariamente o perfil online e registrar isso no README.
+- Healthcheck no compose; `/health` da API inclui o status do `rtc-simples`.
+
+**Endpoints** (conforme documento de arquitetura — confirmar nomes e corpo no README da tag fixada antes de codar):
+- `POST /api/calculadora/observabilidade/simples-nacional` — cálculo com alertas e códigos de erro.
+- `GET /api/calculadora/simples-nacional/atividades?data=AAAA-MM-DD` — atividades vigentes (com filtros por anexo, tipo de documento e cClassTrib).
+- Endpoint de versão da aplicação e da base (usar para preencher `versao_app` e `versao_base`).
+
+**Uso no fluxo**
+- `modules/rtc/` implementa `RtcCalculator` com `SimplesNacionalRtcClient` (HTTP) e `NullRtcCalculator` (testes e fallback). `RegimeRegularRtcClient` fica só declarado.
+- Disparo: após a DPS ficar válida (passo 5b) e a cada edição do rascunho. Só para clientes com `regime_tributario = simples_nacional`; demais → `NullRtcCalculator` com status `indisponivel`.
+- Entrada montada a partir do cliente, do `invoice_profile` (NBS, cClassTrib quando cadastrado) e do rascunho (valor, data de competência, município). Campo do perfil sem correspondência obrigatória na calculadora → não chamar, registrar `indisponivel` com motivo.
+- Timeout curto (5 s), 1 retentativa. Erro ou indisponibilidade → `tax_calculations.status = erro|indisponivel`, solicitação segue normalmente.
+- Persistir request e response completos em `tax_calculations` (memória de cálculo + fundamentação legal devolvidas pela calculadora).
+
+**Exibição ao gestor** (bloco "Prévia CBS/IBS — informativa" na tela de revisão):
+- Base de cálculo, alíquotas, valores de CBS e IBS, fundamentação legal e alertas retornados.
+- Versão da calculadora e da base usadas, data de referência.
+- Aviso fixo: *"Prévia calculada pela Calculadora de Tributos da Receita Federal. Não altera a nota emitida."*
+- Se `opcao_ibs_cbs = nao_informado`, mostrar alerta para o gestor confirmar a opção do cliente (a calculadora não decide entre apurar no DAS ou no regime regular).
+
+**Atualização de versões** (não automática): verificar nova tag → ler notas da versão → atualizar submodule → rodar `tests/fiscal/rtc_regression` → gerar nova imagem → subir.
+
+### 9.3.1. Calculadora RTC – Regime Regular
+- Fora do MVP. Apenas declarar a classe `RegimeRegularRtcClient` com `NotImplementedError` e não subir o container.
+
+### 9.4. Gerador DANFSe (Receita Federal)
+- Repositório `calculadora-rtc-gerador-danfse`, rodando como container `danfse` no compose.
+- Chamado **somente** com o XML da NFS-e autorizada. Endpoint conforme README do repositório (na arquitetura: `POST /api/danfse`, `Content-Type: application/xml`). Confirmar no README da versão usada e usar o healthcheck documentado.
+- Guardar o PDF em `documents` com hash.
+
+---
+
+## 10. Ciclo de vida da solicitação
+
+```
+received
+  └─► processing
+        ├─► needs_human            (fora do escopo, baixa confiança, número desconhecido, erro de parsing)
+        ├─► awaiting_info          (faltam campos; o GESTOR decide se pergunta ao cliente)
+        └─► awaiting_review        (rascunho de NFS-e pronto e validado)
+              ├─► rejected
+              └─► approved_emission
+                    ├─► blocked_credentialing
+                    ├─► emission_error ─► awaiting_review
+                    └─► issued          (NFS-e autorizada + DANFSe gerado)
+                          └─► ready_to_send
+                                └─► sent  (somente após "Enviar ao cliente")
+cancelled  (a partir de qualquer estado não final, pelo gestor)
+```
+
+- Transições implementadas numa máquina de estados central (`core/workflow`). Transição inválida = exceção + auditoria.
+- `awaiting_info`: o sistema **não** pergunta ao cliente. O painel mostra os campos faltantes e sugere um texto de pergunta; o gestor edita e envia (mesmo caminho `send_to_client`, com aprovação do tipo `approve_send`).
+
+---
+
+## 11. Segurança
+
+- Painel com login (email + senha, hash Argon2), sessão segura, papéis `gestor` (aprova/envia) e `operador` (vê e edita rascunhos, não aprova nem envia).
+- Certificado A1 (.pfx) e senha: fora do PostgreSQL. No MVP, diretório montado somente leitura + senha em variável de ambiente/arquivo de segredo; `client_credentials` guarda só a referência. Interface `CredentialStore` para trocar por AWS Secrets Manager/KMS depois.
+- Certificado carregado em memória apenas durante a assinatura/envio; nunca logado.
+- Chave da Claude API do escritório: mesmo tratamento do certificado (cofre, referência no banco, nunca em log, nunca devolvida pela API do painel, só os 4 últimos caracteres na tela).
+- Logs sem CPF/CNPJ completos de tomadores, sem conteúdo de certificado, sem tokens.
+- Bloquear uso de certificado vencido.
+- LGPD: registrar finalidade, permitir exportar/apagar dados de um cliente via script.
+
+---
+
+## 12. Endpoints
+
+| Método | Endpoint | Quem | Finalidade |
+|---|---|---|---|
+| GET/POST | `/webhooks/whatsapp` | Meta | Verificação e eventos |
+| GET | `/panel/queue` | gestor/operador | Fila de revisão |
+| GET | `/panel/requests/{id}` | gestor/operador | Detalhe: mensagens, extração da IA, rascunho, XML, erros |
+| PATCH | `/requests/{id}/draft` | gestor/operador | Editar rascunho (revalida XSD) |
+| POST | `/requests/{id}/approve` | gestor | Aprovar emissão |
+| POST | `/requests/{id}/reject` | gestor | Rejeitar com motivo |
+| POST | `/requests/{id}/send` | gestor | Enviar ao cliente (texto editável + anexos) |
+| POST | `/requests/{id}/cancel` | gestor | Cancelar solicitação |
+| CRUD | `/clients`, `/clients/{id}/contacts`, `/clients/{id}/invoice-profiles` | gestor | Cadastros |
+| GET | `/documents/{id}` | gestor/operador | Download de XML/PDF |
+| GET/PUT | `/settings/ai` | gestor | Configurar chave da Claude API, modelos, limite mensal (PUT testa a chave antes de salvar) |
+| GET | `/settings/ai/usage` | gestor | Consumo de tokens do mês por modelo |
+| POST | `/requests/{id}/rtc-preview` | gestor/operador | Recalcular a prévia CBS/IBS manualmente |
+| GET | `/health` | infra | Saúde da API, banco, Redis, DANFSe, RTC Simples |
+
+---
+
+## 13. Funcionalidades e critérios de aceite
+
+### F1 — Recebimento WhatsApp
+- [ ] Webhook verifica assinatura e rejeita requisições inválidas.
+- [ ] Mesma mensagem entregue 2× pela Meta gera 1 registro e 1 solicitação.
+- [ ] Resposta ao webhook em < 1 s; processamento assíncrono.
+
+### F2 — Identificação do cliente
+- [ ] Telefone cadastrado em `client_contacts` vincula a mensagem ao cliente certo.
+- [ ] Telefone não cadastrado gera solicitação `needs_human` / `unknown_sender` e nenhuma resposta.
+- [ ] Contato sem `autorizado_a_solicitar` gera `needs_human`.
+
+### F3 — Interpretação
+- [ ] "Bom dia, preciso de uma nota fiscal de R$ 1.500,00 referente ao serviço de pintura" → `emitir_nota_fiscal`, valor 1500.00, perfil "Serviço de pintura".
+- [ ] Pedido de declaração de faturamento → intent correta, `needs_human`, nada executado.
+- [ ] Valor ambíguo ou ausente → `awaiting_info` com `missing_fields`.
+- [ ] Serviço sem perfil cadastrado → `needs_human` (IA não inventa código).
+- [ ] Gestor cadastra a chave da Claude API do escritório no painel; chave inválida é recusada com mensagem clara; chave salva nunca reaparece.
+- [ ] Sem chave configurada, solicitações chegam à fila como `needs_human` ("IA não configurada"), sem erro.
+- [ ] Cada chamada ao Claude grava modelo e tokens em `llm_calls`; painel mostra consumo do mês.
+- [ ] Suíte de pelo menos 30 mensagens de exemplo em `tests/fixtures/messages/` com resultado esperado; acerto de intenção ≥ 90%.
+
+### F4 — Cadastros
+- [ ] Gestor cadastra cliente, contatos e perfis pelo painel.
+- [ ] Validação de CNPJ (dígitos), telefone E.164 e campos fiscais obrigatórios do perfil.
+- [ ] Script `scripts/seed.py` cria 1 escritório, 1 gestor, 5 clientes e perfis de teste.
+
+### F5 — DPS
+- [ ] DPS montada a partir de cliente + perfil + valores extraídos.
+- [ ] XML validado contra o XSD oficial; erros exibidos de forma legível no painel.
+- [ ] Rascunho editado pelo gestor é revalidado antes de permitir aprovação.
+
+### F6 — Fila de revisão
+- [ ] Fila ordenada por antiguidade, com filtros por status e cliente.
+- [ ] Tela de detalhe mostra: mensagens originais, resumo da IA, confiança, campos extraídos, perfil aplicado, prévia da nota, erros.
+- [ ] Botão "Aprovar" só habilitado com DPS válida e papel `gestor`.
+
+### F7 — Emissão
+- [ ] Após aprovação, DPS é assinada e transmitida à Produção Restrita.
+- [ ] Nota autorizada: XML salvo, chave de acesso registrada, status `issued`.
+- [ ] Rejeição: erro gravado e solicitação volta para a fila.
+- [ ] Falha de rede: retentativa com backoff e consulta prévia para evitar duplicidade.
+
+### F8 — DANFSe
+- [ ] PDF gerado pelo container oficial a partir do XML autorizado e salvo com hash.
+- [ ] Gestor visualiza o PDF no painel antes de enviar.
+
+### F9 — Envio ao cliente
+- [ ] Só ocorre via botão do gestor; texto da mensagem é editável.
+- [ ] Teste automatizado: nenhum outro módulo consegue enviar ao cliente (inspeção de chamadas + teste que falha sem `approval_id`).
+- [ ] Status de entrega da Meta (enviado/entregue/lido) aparece na solicitação.
+
+### F10 — Auditoria
+- [ ] Toda transição de estado, chamada ao LLM (sem segredos), aprovação, emissão e envio gera `audit_logs`.
+- [ ] Linha do tempo completa visível no detalhe da solicitação.
+
+### F11 — Prévia CBS/IBS (Calculadora RTC – Simples Nacional)
+- [ ] Container `rtc-simples` sobe pelo compose a partir do repositório oficial fixado em versão, com healthcheck verde.
+- [ ] Para cliente do Simples com DPS válida, a tela de revisão mostra a prévia com valores, fundamentação legal, alertas e versão da calculadora/base.
+- [ ] Editar o valor no rascunho gera nova prévia vinculada à nova versão do rascunho.
+- [ ] Calculadora fora do ar → solicitação chega normalmente à fila com "prévia indisponível".
+- [ ] Teste garante que nenhum campo da DPS é alterado pelo resultado da RTC.
+- [ ] Cliente fora do Simples → bloco mostra "não aplicável".
+- [ ] `tests/fiscal/rtc_regression/` com pelo menos 5 casos (entrada → saída esperada) gravados a partir da versão fixada, para detectar mudanças ao atualizar.
+
+---
+
+## 14. Plano de implementação (ordem obrigatória)
+
+Implementar em etapas pequenas, com testes passando ao fim de cada uma. Não avançar de etapa com testes quebrados.
+
+1. **Fundação** — `pyproject.toml`, Docker Compose (api, worker, postgres, redis), config via `.env`, Alembic, modelos da seção 7, `/health`, ruff + mypy + pytest no CI local.
+2. **Cadastros + painel básico** — login, papéis, CRUD de clientes/contatos/perfis, seed.
+3. **WhatsApp entrada** — webhook, assinatura, dedup, gravação de mensagens, identificação do cliente, enfileiramento. Testar com payloads de exemplo da Meta em fixtures.
+4. **IA** — `LLMProvider` com `AnthropicProvider` (structured outputs), tela de configuração da chave do escritório, `llm_calls`, escalonamento Haiku → Sonnet, prompt, schema de saída, casamento com perfis, parser de valor, agrupamento de mensagens, suíte de fixtures da F3.
+5. **Workflow + fila de revisão** — máquina de estados, telas de fila e detalhe, aprovar/rejeitar/cancelar.
+6. **DPS** — builder, XSDs oficiais, validação, edição de rascunho no painel.
+6b. **Prévia RTC Simples** — submodule fixado, script de build da base offline, container `rtc-simples`, `RtcCalculator`, tabela `tax_calculations`, bloco na tela de revisão, testes de regressão.
+7. **Emissão** — `CredentialStore`, assinatura, cliente mTLS, tratamento de respostas, idempotência. Testes com respx; teste real manual em Produção Restrita.
+8. **DANFSe** — container, cliente HTTP, armazenamento do PDF.
+9. **Envio ao cliente** — `send_to_client`, janela de 24 h / template, status de entrega, teste da guarda.
+10. **Fechamento** — auditoria completa, README com setup, roteiro de teste ponta a ponta.
+
+---
+
+## 15. Convenções
+
+- Código, nomes de variáveis e commits em inglês; textos de interface, mensagens e domínio fiscal em português (termos como `dps`, `nfse`, `danfse`, `competencia` podem ficar em português).
+- Valores monetários sempre `Decimal`, nunca `float`. Arredondamento `ROUND_HALF_EVEN` só onde o leiaute exigir.
+- Datas em UTC no banco; exibição em `America/Sao_Paulo`.
+- Integrações externas sempre atrás de uma interface (`WhatsAppClient`, `NfseClient`, `DanfseClient`, `LLMProvider`, `DocumentStorage`, `CredentialStore`, `RtcCalculator`) com implementação fake para testes.
+- Nenhum teste chama serviço externo real; testes contra Produção Restrita ficam em `tests/manual/` e rodam só com flag explícita.
+- Funções de domínio puras e testáveis; I/O nas bordas.
+
+---
+
+## 16. Variáveis de ambiente (`.env.example`)
+
+```
+APP_ENV=dev
+DATABASE_URL=postgresql+psycopg://...
+REDIS_URL=redis://redis:6379/0
+
+WHATSAPP_PHONE_NUMBER_ID=
+WHATSAPP_ACCESS_TOKEN=
+WHATSAPP_APP_SECRET=
+WHATSAPP_VERIFY_TOKEN=
+WHATSAPP_TEMPLATE_DOCUMENTO_PRONTO=
+MANAGER_NOTIFY_PHONE=            # opcional, só notificações internas
+
+# IA: a chave da Claude API é do ESCRITÓRIO e é cadastrada no painel (Configurações → IA),
+# não aqui. As variáveis abaixo são só valores padrão para novos tenants.
+LLM_PROVIDER_DEFAULT=anthropic           # anthropic | openai | ollama
+LLM_MODEL_PRIMARY_DEFAULT=claude-haiku-5-5
+LLM_MODEL_FALLBACK_DEFAULT=claude-sonnet-5-5
+LLM_CONFIDENCE_THRESHOLD=0.80
+ANTHROPIC_API_KEY_DEV=                   # só para desenvolvimento/testes manuais; nunca em produção
+STT_ENABLED=false                        # transcrição de áudio local (faster-whisper)
+
+NFSE_AMBIENTE=producao_restrita  # qualquer outro valor bloqueia a inicialização no MVP
+NFSE_BASE_URL=                   # URL da Produção Restrita conforme manual vigente
+NFSE_XSD_VERSION=
+CERTS_DIR=/run/secrets/certs
+
+DANFSE_URL=http://danfse:8080
+RTC_SIMPLES_URL=http://rtc-simples:8080   # porta conforme README oficial
+RTC_SIMPLES_PROFILE=offline               # offline | online
+RTC_TIMEOUT_SECONDS=5
+STORAGE_DIR=/data/documents
+```
+
+---
+
+## 17. Resultado esperado do MVP (definição de pronto)
+
+Roteiro de demonstração que deve funcionar do início ao fim:
+
+1. Cliente cadastrado manda pelo WhatsApp: *"Bom dia, preciso de uma nota fiscal de R$ 1.500,00 referente ao serviço de pintura."*
+2. **O cliente não recebe nenhuma resposta automática.**
+3. Em até 30 s a solicitação aparece na fila do gestor como `awaiting_review`, com intenção, valor, perfil "Serviço de pintura", resumo, DPS válida e a **prévia informativa de CBS/IBS** da Calculadora RTC – Simples Nacional (com fundamentação legal e versão da calculadora).
+4. Gestor confere, ajusta se precisar e aprova.
+5. NFS-e é autorizada em Produção Restrita; XML e DANFSe ficam disponíveis no painel.
+6. Gestor revisa o PDF, edita a mensagem e clica "Enviar ao cliente".
+7. Cliente recebe a mensagem com o PDF; o painel mostra entregue/lido.
+8. A linha do tempo da solicitação mostra cada passo com autor e horário.
+
+Também deve funcionar:
+- Pedido de declaração de faturamento → aparece na fila como `needs_human`, sem execução.
+- Número desconhecido → aparece na fila, sem resposta.
+- Pedido sem valor → `awaiting_info`, gestor vê os campos faltantes e um texto de pergunta sugerido.
+- DPS rejeitada pela API → erro legível na fila, pedido pode ser corrigido e reaprovado.
+
+Métricas de aceite:
+- Acerto de intenção ≥ 90% na suíte de fixtures.
+- 0 envios ao cliente sem aprovação (garantido por teste).
+- 0 emissões sem aprovação (garantido por teste).
+- 100% das transições auditadas.
+
+---
+
+## 18. Pontos em aberto (confirmar com o responsável antes de implementar a etapa correspondente)
+
+1. Credenciamento dos 5 clientes de teste na API NFS-e (Painel do Contribuinte) e quem assina: certificado do próprio cliente ou do escritório como procurador.
+2. ~~Provedor de LLM~~ **Definido:** Claude API com a chave do próprio escritório (seção 8.6). Falta o escritório piloto criar a conta no console da Anthropic, gerar a chave e definir um limite de gasto mensal.
+3. Se o gestor quer receber notificação no próprio WhatsApp a cada nova solicitação ou só pelo painel.
+4. Texto do template da Meta para envio fora da janela de 24 h.
+5. Política para mensagens de áudio (transcrever no MVP ou mandar direto para `needs_human`).
+6. Para cada cliente de teste: anexo do Simples, opção de apuração de IBS/CBS (no DAS ou regime regular) e cClassTrib/NBS de cada serviço — necessários para a prévia RTC.
+7. Qual tag da Calculadora RTC – Simples Nacional fixar (a mais recente estável na data de início da etapa 6b).

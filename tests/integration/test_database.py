@@ -1,0 +1,163 @@
+import uuid
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+
+import pytest
+from alembic import command
+from sqlalchemy import create_engine, inspect
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from database.base import Base
+from database.models import (
+    Approval,
+    Client,
+    ClientContact,
+    Conversation,
+    Message,
+    NfseDraft,
+    ServiceRequest,
+    Tenant,
+    User,
+)
+from tests.integration.conftest import alembic_config
+
+EXPECTED_TABLES = {
+    "tenants", "tenant_settings", "llm_calls", "users", "clients", "client_contacts",
+    "invoice_profiles", "client_credentials", "conversations", "messages",
+    "service_requests", "nfse_drafts", "tax_calculations", "documents", "approvals",
+    "audit_logs",
+}  # fmt: skip
+
+
+def make_tenant(session: Session) -> Tenant:
+    tenant = Tenant(nome="Escritório Teste", cnpj="11222333000181")
+    session.add(tenant)
+    session.flush()
+    return tenant
+
+
+def test_migration_upgrade_and_downgrade(empty_db_url: str) -> None:
+    cfg = alembic_config(empty_db_url)
+    command.upgrade(cfg, "head")
+    engine = create_engine(empty_db_url)
+    assert EXPECTED_TABLES <= set(inspect(engine).get_table_names())
+    command.downgrade(cfg, "base")
+    assert set(inspect(engine).get_table_names()) <= {"alembic_version"}
+    engine.dispose()
+
+
+def test_models_cover_expected_tables() -> None:
+    assert set(Base.metadata.tables) == EXPECTED_TABLES
+
+
+def test_every_table_has_standard_columns(engine: object) -> None:
+    for name, table in Base.metadata.tables.items():
+        cols = {c.name for c in table.columns}
+        assert {"id", "tenant_id", "created_at", "updated_at"} <= cols, name
+        assert not table.c.tenant_id.nullable, name
+
+
+def test_standard_columns_filled_in_utc(session: Session) -> None:
+    tenant = make_tenant(session)
+    session.commit()
+    session.refresh(tenant)
+    assert tenant.tenant_id == tenant.id
+    assert tenant.created_at.utcoffset() == timedelta(0)
+    assert abs(datetime.now(UTC) - tenant.created_at) < timedelta(minutes=1)
+
+
+def test_invalid_papel_rejected(session: Session) -> None:
+    tenant = make_tenant(session)
+    session.add(User(tenant_id=tenant.id, nome="x", email="x@x.com", hash_senha="h", papel="admin"))
+    with pytest.raises(IntegrityError):
+        session.flush()
+
+
+def test_other_closed_domains_rejected(session: Session) -> None:
+    tenant = make_tenant(session)
+    session.add(
+        Client(
+            tenant_id=tenant.id, cnpj="1", razao_social="r", regime_tributario="simples_nacional",
+            municipio_ibge="3106200", uf="MG", opcao_ibs_cbs="talvez",
+        )
+    )  # fmt: skip
+    with pytest.raises(IntegrityError):
+        session.flush()
+
+
+def test_decimal_round_trip(session: Session) -> None:
+    tenant = make_tenant(session)
+    req = ServiceRequest(tenant_id=tenant.id)
+    session.add(req)
+    session.flush()
+    draft = NfseDraft(tenant_id=tenant.id, request_id=req.id, valor=Decimal("1500.10"))
+    session.add(draft)
+    session.commit()
+    session.expire_all()
+    loaded = session.get(NfseDraft, draft.id)
+    assert loaded is not None
+    assert loaded.valor == Decimal("1500.10")
+    assert isinstance(loaded.valor, Decimal)
+
+
+def _conversation(session: Session, tenant: Tenant) -> Conversation:
+    conv = Conversation(tenant_id=tenant.id, telefone="+5531999999999")
+    session.add(conv)
+    session.flush()
+    return conv
+
+
+def test_duplicate_wa_message_id_rejected(session: Session) -> None:
+    tenant = make_tenant(session)
+    conv = _conversation(session, tenant)
+    for _ in range(2):
+        session.add(
+            Message(
+                tenant_id=tenant.id, conversation_id=conv.id, wa_message_id="wamid.ABC",
+                direcao="in", tipo="text",
+            )
+        )  # fmt: skip
+    with pytest.raises(IntegrityError):
+        session.flush()
+
+
+def test_non_e164_phone_rejected(session: Session) -> None:
+    tenant = make_tenant(session)
+    session.add(Conversation(tenant_id=tenant.id, telefone="(31) 99999-9999"))
+    with pytest.raises(IntegrityError):
+        session.flush()
+
+
+def test_contact_requires_e164(session: Session) -> None:
+    tenant = make_tenant(session)
+    client = Client(
+        tenant_id=tenant.id, cnpj="1", razao_social="r", regime_tributario="simples_nacional",
+        municipio_ibge="3106200", uf="MG",
+    )  # fmt: skip
+    session.add(client)
+    session.flush()
+    session.add(ClientContact(tenant_id=tenant.id, client_id=client.id, telefone_e164="123"))
+    with pytest.raises(IntegrityError):
+        session.flush()
+
+
+def test_approval_action_domain(session: Session) -> None:
+    tenant = make_tenant(session)
+    user = User(tenant_id=tenant.id, nome="g", email="g@x.com", hash_senha="h", papel="gestor")
+    req = ServiceRequest(tenant_id=tenant.id)
+    session.add_all([user, req])
+    session.flush()
+    session.add(
+        Approval(
+            tenant_id=tenant.id, request_id=req.id, user_id=user.id, acao="bogus",
+            payload_snapshot={},
+        )
+    )  # fmt: skip
+    with pytest.raises(IntegrityError):
+        session.flush()
+
+
+def test_uuid_primary_keys(session: Session) -> None:
+    tenant = make_tenant(session)
+    assert isinstance(tenant.id, uuid.UUID)

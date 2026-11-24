@@ -1,0 +1,55 @@
+"""Integration fixtures: a throw-away PostgreSQL database migrated with Alembic."""
+
+import os
+from collections.abc import Iterator
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import Engine, create_engine, text
+from sqlalchemy.orm import Session
+
+ADMIN_URL = os.environ.get(
+    "TEST_ADMIN_DATABASE_URL", "postgresql+psycopg://contabil:contabil@localhost:5432/postgres"
+)
+BASE_URL = ADMIN_URL.rsplit("/", 1)[0]
+
+
+def alembic_config(url: str) -> Config:
+    cfg = Config("alembic.ini")
+    cfg.set_main_option("sqlalchemy.url", url)
+    return cfg
+
+
+def recreate_database(name: str) -> str:
+    admin = create_engine(ADMIN_URL, isolation_level="AUTOCOMMIT")
+    try:
+        with admin.connect() as conn:
+            conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+            conn.execute(text(f'CREATE DATABASE "{name}"'))
+    except Exception as exc:  # pragma: no cover
+        pytest.skip(f"PostgreSQL not available: {exc}")
+    finally:
+        admin.dispose()
+    return f"{BASE_URL}/{name}"
+
+
+@pytest.fixture
+def empty_db_url() -> str:
+    return recreate_database("contabil_test_empty")
+
+
+@pytest.fixture
+def engine() -> Iterator[Engine]:
+    url = recreate_database("contabil_test")
+    command.upgrade(alembic_config(url), "head")
+    eng = create_engine(url)
+    yield eng
+    eng.dispose()
+
+
+@pytest.fixture
+def session(engine: Engine) -> Iterator[Session]:
+    with Session(engine) as s:
+        yield s
+        s.rollback()
