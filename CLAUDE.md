@@ -514,7 +514,7 @@ Portão de qualidade local: `scripts/check.sh` (ruff + mypy + pytest). Setup: `R
 - Comandos: `uv sync`, `scripts/check.sh`, `uv run alembic upgrade head`, `docker compose up -d --build`.
 - Todo trabalho novo segue o ciclo OpenSpec acima; ao concluir uma etapa, atualizar esta seção e o status.
 
-**Status:** etapas 1 e 2 concluídas; ajuste de escritório único (`mvp-escritorio-unico`) aplicado · próxima: etapa 3 (WhatsApp entrada).
+**Status:** etapas 1 e 2 concluídas; ajuste de escritório único aplicado (arquivado em `openspec/changes/archive/2026-11-24-mvp-escritorio-unico`) · próxima: etapa 3 (WhatsApp entrada).
 
 ## 15. Convenções
 
