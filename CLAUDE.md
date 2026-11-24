@@ -46,19 +46,19 @@ Estas regras valem para todo o código. Se uma tarefa parecer exigir quebrá-las
 - 1 fluxo fiscal executado de ponta a ponta: **emissão de NFS-e**.
 
 ### Dentro do escopo
-| # | Funcionalidade |
-|---|---|
-| F1 | Recebimento de mensagens via webhook do WhatsApp |
-| F2 | Identificação automática do cliente pelo telefone |
-| F3 | Interpretação da solicitação com IA (intenção + campos) |
-| F4 | Cadastro de clientes e modelos fiscais (painel) |
-| F5 | Preparação e validação da DPS (XML + XSD) |
-| F6 | Fila de revisão do gestor (painel) — editar, aprovar, rejeitar |
-| F7 | Emissão da NFS-e em Produção Restrita após aprovação |
-| F8 | Geração do DANFSe (PDF) via gerador oficial |
-| F9 | Envio ao cliente pelo WhatsApp **somente** por ação do gestor |
-| F10 | Auditoria e histórico por solicitação |
-| F11 | Prévia informativa de CBS/IBS via Calculadora RTC – Simples Nacional (código aberto da Receita) |
+| # | Funcionalidade | Estado |
+|---|---|---|
+| F1 | Recebimento de mensagens via webhook do WhatsApp | ✅ etapa 3 |
+| F2 | Identificação automática do cliente pelo telefone | ✅ etapa 3 |
+| F3 | Interpretação da solicitação com IA (intenção + campos) | ⏳ etapa 4 (proposta `etapa-4-ia`) |
+| F4 | Cadastro de clientes e modelos fiscais (painel) | ✅ etapa 2 |
+| F5 | Preparação e validação da DPS (XML + XSD) | — etapa 6 |
+| F6 | Fila de revisão do gestor (painel) — editar, aprovar, rejeitar | — etapa 5 |
+| F7 | Emissão da NFS-e em Produção Restrita após aprovação | — etapa 7 |
+| F8 | Geração do DANFSe (PDF) via gerador oficial | — etapa 8 |
+| F9 | Envio ao cliente pelo WhatsApp **somente** por ação do gestor | — etapa 9 |
+| F10 | Auditoria e histórico por solicitação | 🟡 parcial (cadastros, login e recebimento já auditados; fechamento na etapa 10) |
+| F11 | Prévia informativa de CBS/IBS via Calculadora RTC – Simples Nacional (código aberto da Receita) | — etapa 6b |
 
 ### Fora do escopo (não implementar)
 - Declaração de faturamento automática (e-CAC / PGDAS-D).
@@ -77,11 +77,11 @@ Estas regras valem para todo o código. Se uma tarefa parecer exigir quebrá-las
 
 | Camada | Tecnologia |
 |---|---|
-| Linguagem | Python 3.12 |
+| Linguagem | Python 3.12 (gerenciado com `uv`; driver PostgreSQL `psycopg` v3) |
 | API | FastAPI + Uvicorn |
 | ORM / migrações | SQLAlchemy 2 + Alembic |
 | Banco | PostgreSQL 16 |
-| Fila / sessões / dedup | Redis (fila simples com RQ ou `arq`) |
+| Fila / sessões / dedup | Redis com **RQ** (decidido; sessão é cookie assinado, não Redis) |
 | IA | Interface `LLMProvider` com implementação **Anthropic Claude API (padrão)**, usando a **chave de API do próprio escritório** (modelo BYOK — ver 8.6). OpenAI e Ollama ficam como implementações alternativas. SDK: `anthropic` (Python) |
 | Validação | Pydantic v2 |
 | XML | `lxml` (montagem + validação XSD) + `signxml` (assinatura XMLDSig) |
@@ -136,56 +136,66 @@ Meta Cloud API ──► POST /webhooks/whatsapp ──► valida assinatura, de
                         send_to_client() → WhatsApp → status = sent
 ```
 
-Containers do `docker-compose.yml`: `api`, `worker`, `postgres`, `redis`, `danfse`, `rtc-simples`.
+Containers do `docker-compose.yml`: `api`, `worker`, `postgres`, `redis` (**existem hoje**); `danfse` (etapa 8) e `rtc-simples` (etapa 6b) ainda não existem.
+
+Estado do pipeline do worker: o passo 1 (identificar cliente e criar a solicitação) está implementado; os passos 2 a 4 são a etapa 4, o 5 a etapa 6, o 5b a etapa 6b, o 6 a etapa 5/6 e o 7 é opcional.
 
 ---
 
 ## 6. Estrutura do repositório
 
+A raiz do repositório é `ia-nfs/`. Marcas: ✅ existe; ⏳ planejado (etapa indicada).
+
 ```
-contabil-ai/
-├── CLAUDE.md
-├── docker-compose.yml
-├── pyproject.toml
-├── .env.example
+ia-nfs/
+├── CLAUDE.md                ✅
+├── README.md                ✅ setup, bootstrap, seed, webhook
+├── Dockerfile               ✅
+├── docker-compose.yml       ✅ api, worker, postgres, redis
+├── pyproject.toml / uv.lock ✅
+├── alembic.ini              ✅
+├── .env.example             ✅
+├── openspec/                ✅ specs vigentes (`specs/`), mudanças ativas e arquivadas (`changes/`)
+├── .claude/                 ✅ skills/comandos do OpenSpec
 ├── apps/
-│   ├── api/                 # FastAPI: main.py, routers/, deps/
-│   ├── worker/              # jobs da fila
-│   └── panel/               # templates Jinja2 + rotas do painel do gestor
+│   ├── api/                 ✅ main.py, routers/ (health, session, clients, whatsapp), deps/ (vazio)
+│   ├── worker/              ✅ main.py (RQ), jobs.py (process_inbound_message)
+│   └── panel/               ✅ auth.py, clients.py, forms.py, common.py, templates/, static/ (htmx local)
 ├── core/
-│   ├── ai/                  # LLMProvider, prompts, schemas de saída, tool router
-│   ├── workflow/            # máquina de estados da solicitação
-│   ├── security/            # auth do painel, credenciais, guarda de envio
-│   └── audit/
+│   ├── config.py            ✅ Settings
+│   ├── tenancy.py           ✅ get_office (escritório único)
+│   ├── security/            ✅ passwords, csrf, deps (auth/papéis); ⏳ credentials (etapa 4/7), guarda de envio (etapa 9)
+│   ├── audit/               ✅ record()
+│   ├── ai/                  ⏳ etapa 4: LLMProvider, prompts, schemas, tool router
+│   └── workflow/            ⏳ etapa 5: máquina de estados
 ├── modules/
-│   ├── whatsapp/            # webhook, parser de eventos, cliente da Cloud API
-│   ├── clients/             # clientes, contatos, perfis fiscais
-│   ├── requests/            # service_requests
-│   ├── nfse/                # dps_builder, xsd_validator, signer, nfse_client, response_handler
-│   ├── danfse/              # cliente HTTP do gerador oficial
-│   ├── rtc/                 # RtcCalculator: SimplesNacionalRtcClient + NullRtcCalculator
-│   ├── delivery/            # send_to_client() — único ponto de envio ao cliente
-│   └── documents/           # DocumentStorage
+│   ├── whatsapp/            ✅ signature, parser, ingestion, queue, dedup; ⏳ cliente de envio (etapa 9)
+│   ├── clients/             ✅ validation, phone, schemas, service
+│   ├── requests/            ✅ intake (identificação e criação da solicitação)
+│   ├── nfse/                ⏳ etapas 6 e 7
+│   ├── danfse/              ⏳ etapa 8
+│   ├── rtc/                 ⏳ etapa 6b
+│   ├── delivery/            ⏳ etapa 9: send_to_client() — único ponto de envio ao cliente
+│   └── documents/           ⏳ DocumentStorage
 ├── database/
-│   ├── models/
-│   └── migrations/
-├── resources/
-│   └── nfse/xsd/            # XSDs oficiais da NFS-e Nacional (versão fixada)
-├── government/              # código oficial da Receita, sem modificações
-│   ├── calculadora-rtc-simples-nacional/   # git submodule fixado em tag/commit
-│   └── calculadora-rtc-gerador-danfse/     # git submodule fixado em tag/commit
-├── scripts/                 # seed de dados de teste
+│   ├── base.py, session.py  ✅
+│   ├── models/tables.py     ✅ 16 tabelas
+│   └── migrations/versions/ ✅ 0001–0003
+├── resources/nfse/xsd/      ⏳ XSDs oficiais (etapa 6)
+├── government/              ⏳ submodules da Receita (etapas 6b e 8)
+├── scripts/                 ✅ bootstrap_office.py, seed.py, check.sh
 └── tests/
-    ├── unit/
-    ├── integration/
-    └── fixtures/            # mensagens WhatsApp de exemplo, XMLs de exemplo
+    ├── unit/                ✅
+    ├── integration/         ✅
+    ├── fixtures/whatsapp/   ✅ payloads da Cloud API; ⏳ fixtures/messages (F3), XMLs
+    └── manual/              ⏳ testes reais (Produção Restrita, avaliação de IA)
 ```
 
 ---
 
 ## 7. Modelo de dados (MVP)
 
-Todas as tabelas têm `id`, `tenant_id`, `created_at`, `updated_at`.
+Todas as tabelas têm `id` (UUID), `tenant_id`, `created_at`, `updated_at` (UTC).
 
 | Tabela | Campos principais |
 |---|---|
@@ -198,7 +208,7 @@ Todas as tabelas têm `id`, `tenant_id`, `created_at`, `updated_at`.
 | `invoice_profiles` | client_id, nome, palavras_chave[], cod_servico_nacional, cod_tributacao_municipal, nbs, descricao_padrao, aliquota_iss, retencao_iss, tomador_padrao (json, opcional), ativo |
 | `client_credentials` | client_id, tipo (`a1`), referencia_segredo (caminho/ID no cofre), validade, ativo |
 | `conversations` | client_id (nullable), telefone, ultima_mensagem_em |
-| `messages` | conversation_id, wa_message_id (unique), direcao (`in`/`out`), tipo, conteudo, payload_bruto |
+| `messages` | conversation_id, wa_message_id (unique), direcao (`in`/`out`), tipo, conteudo, payload_bruto, delivery_status (`sent`/`delivered`/`read`/`failed`, só mensagens de saída), delivery_status_at |
 | `service_requests` | client_id, message_ids[], intent, extracted (json), confidence, status, missing_fields[], review_notes |
 | `nfse_drafts` | request_id, profile_id, valor, descricao, tomador (json), competencia, dps_xml, validation_errors[], versao |
 | `tax_calculations` | request_id, draft_versao, calculadora (`rtc-simples`), versao_app, versao_base, data_referencia, request_payload, response_payload, status (`ok` / `erro` / `indisponivel`), alertas[] |
@@ -209,7 +219,12 @@ Todas as tabelas têm `id`, `tenant_id`, `created_at`, `updated_at`.
 Regras:
 - `messages.wa_message_id` único → idempotência do webhook.
 - `approvals.payload_snapshot` guarda exatamente o que foi aprovado (valor, perfil, tomador, hash do XML). Se o rascunho mudar depois da aprovação, a aprovação perde validade.
-- Telefone sempre em E.164 (`+5531999999999`). Normalizar na entrada.
+- Telefone sempre em E.164 (`+5531999999999`). Normalizar na entrada. Mensagens do WhatsApp chegam sem o 9º dígito em alguns celulares: a busca de contato aceita as duas formas (`phone_variants`); o número exato vence.
+- Restrições já aplicadas: CNPJ único por escritório (`clients`), telefone único por escritório (`client_contacts`), domínios fechados por `CHECK` (papel, opção IBS/CBS, ação de aprovação, tipo de documento, status de cálculo, direção e estado de entrega).
+- `tenant_id` existe em todas as tabelas, mas o MVP opera com um único escritório (ver seção 3).
+- `invoice_profiles.aliquota_iss` é percentual (0–5, `Decimal`); valores monetários são `Numeric(14,2)`.
+- Clientes e perfis são **desativados** (`situacao = inativo` / `ativo = false`), nunca apagados; contatos podem ser removidos.
+- Valores de `service_requests.intent` criados pelo recebimento (etapa 3), fora da lista da IA: `unknown_sender`. `status` já usados: `received`, `needs_human`.
 
 ---
 
@@ -228,6 +243,8 @@ INTENTS = [
     "fora_de_contexto",
 ]
 ```
+
+> A lista acima é a da IA (etapa 4, ainda não implementada). O recebimento (etapa 3) já grava a intenção `unknown_sender` para remetente desconhecido; nos demais casos `intent` fica vazio até a análise.
 
 ### 8.2. Saída obrigatória do LLM (validada por Pydantic)
 ```json
@@ -279,11 +296,12 @@ Recomendação do sistema: cada escritório (tenant) usa **a sua própria chave 
 | Classificação de intenção + extração de campos | `claude-haiku-5-5` | Rápido e barato; suficiente para o volume do MVP |
 | Reprocessamento quando a 1ª tentativa falha na validação ou fica abaixo do limiar de confiança | `claude-sonnet-5-5` | Escalonamento automático, 1 vez por solicitação; desligável por tenant |
 - Modelos configuráveis por tenant (`tenant_settings.llm_model_primary` / `llm_model_fallback`). Nunca fixar o nome do modelo no código.
-- `temperature` baixa, `max_tokens` limitado (ex.: 1024). Prompt de sistema e lista de perfis do cliente com *prompt caching* quando o volume justificar.
+- **Não enviar `temperature`, `top_p` nem `top_k`**: nos modelos 5.5 (`claude-haiku-5-5`, `claude-sonnet-5-5`) valores diferentes do padrão retornam 400. Controlar o gasto com `output_config.effort` (`low` no primário). `max_tokens` com folga (4096): os tokens de raciocínio contam no limite. Sem `tool_choice` forçado nem *prefill* (400 nesses modelos). Prompt de sistema e lista de perfis do cliente com *prompt caching* quando o volume justificar.
 
 **Configuração da chave no painel** (só papel `gestor`)
 - Tela "Configurações → Inteligência artificial": gestor cola a chave, o sistema faz uma chamada de teste mínima e mostra "chave válida" ou o erro. Depois de salva, a chave **nunca é exibida de novo** (só os 4 últimos caracteres).
-- A chave vai para o `CredentialStore` (mesmo tratamento do certificado A1: fora do PostgreSQL, criptografada); o banco guarda só a referência.
+- A chave vai para o `CredentialStore` (mesmo tratamento do certificado A1: fora do PostgreSQL, criptografada); o banco guarda só a referência. A interface nasce na etapa 4 (arquivo criptografado com `CREDENTIAL_MASTER_KEY`) e é reaproveitada na etapa 7.
+- A chave pode ser testada sem gastar tokens (`models.retrieve` do modelo primário).
 - Sem chave configurada ou chave inválida → o pipeline não chama IA; todas as solicitações vão para a fila como `needs_human` com o aviso "IA não configurada". O sistema continua funcionando.
 - Erros da API (limite de taxa, saldo insuficiente, indisponibilidade): retentativa com backoff para 429/5xx; persistindo → `needs_human` + alerta no painel para o gestor.
 
@@ -302,8 +320,9 @@ Recomendação do sistema: cada escritório (tenant) usa **a sua própria chave 
 ### 9.1. WhatsApp Business Cloud API
 - Webhook `GET` (verificação com `hub.verify_token`) e `POST` (eventos).
 - Validar `X-Hub-Signature-256` com o App Secret. Requisição inválida → 401, sem processar.
-- Responder 200 rápido; processamento no worker.
-- Ignorar eventos de status (`sent`, `delivered`, `read`) para fins de solicitação, mas registrá-los em `messages` para rastrear entregas feitas pelo gestor.
+- Responder 200 rápido; processamento no worker. **Implementado:** a requisição valida a assinatura sobre o corpo bruto (segredo vazio → 401), grava `conversation` e `message` (idempotente: `wa_message_id` único; Redis só como atalho) e enfileira `process_inbound_message`; falha ao enfileirar → 503 para a Meta reenviar; JSON inválido com assinatura válida → 200 e log; verificação `GET` com token vazio ou errado → 403.
+- Tipos não textuais (imagem, documento, áudio etc.) são gravados com seus metadados e viram `needs_human` ("mídia não interpretada"); reações são ignoradas; não há download de mídia ainda.
+- Eventos de status (`sent`, `delivered`, `read`, `failed`) **nunca** geram solicitação: atualizam `delivery_status` da mensagem de saída de mesmo `wa_message_id`, sem regredir (`sent` < `delivered` < `read`; `failed` só se não houver `read`). Status de mensagem desconhecida só vira log (as linhas de saída são criadas no envio, etapa 9).
 - Número desconhecido: criar `conversation` sem cliente e uma solicitação `unknown_sender` na fila do gestor. **Não responder.**
 - Envio (apenas via `send_to_client`): texto + documento (PDF). Considerar a janela de 24 h de atendimento da Meta: fora dela, o envio exige *template* aprovado. O painel deve mostrar se a janela está aberta e, se fechada, usar o template configurado (`TEMPLATE_DOCUMENTO_PRONTO`).
 
@@ -372,6 +391,7 @@ received
 cancelled  (a partir de qualquer estado não final, pelo gestor)
 ```
 
+- **Hoje** (etapa 3), o recebimento cria a solicitação direto em `received` (cliente autorizado) ou `needs_human` (remetente desconhecido, contato não autorizado, cliente inativo, mídia). Os demais estados só passam a existir com a etapa 4 em diante; a etapa 4 deixa o pedido completo em `awaiting_review` **com rascunho sem XML** (interino até a etapa 6; a aprovação só é habilitada com DPS válida).
 - Transições implementadas numa máquina de estados central (`core/workflow`). Transição inválida = exceção + auditoria.
 - `awaiting_info`: o sistema **não** pergunta ao cliente. O painel mostra os campos faltantes e sugere um texto de pergunta; o gestor edita e envia (mesmo caminho `send_to_client`, com aprovação do tipo `approve_send`).
 
@@ -379,7 +399,7 @@ cancelled  (a partir de qualquer estado não final, pelo gestor)
 
 ## 11. Segurança
 
-- Painel com login (email + senha, hash Argon2), sessão segura, papéis `gestor` (aprova/envia) e `operador` (vê e edita rascunhos, não aprova nem envia).
+- Painel com login (email + senha, hash Argon2; mesma mensagem para e-mail inexistente e senha errada), sessão em cookie assinado (`HttpOnly`, `SameSite=Lax`, `Secure` fora de `dev`, segredo `SESSION_SECRET` obrigatório fora de `dev`), proteção CSRF (campo `csrf_token` nos formulários; cabeçalho `X-CSRF-Token` na API JSON, obtido em `GET /session`), papéis `gestor` (aprova/envia; **único que acessa os cadastros**) e `operador` (vê e edita rascunhos, não aprova nem envia). Sem sessão: API 401, painel redireciona ao login.
 - Certificado A1 (.pfx) e senha: fora do PostgreSQL. No MVP, diretório montado somente leitura + senha em variável de ambiente/arquivo de segredo; `client_credentials` guarda só a referência. Interface `CredentialStore` para trocar por AWS Secrets Manager/KMS depois.
 - Certificado carregado em memória apenas durante a assinatura/envio; nunca logado.
 - Chave da Claude API do escritório: mesmo tratamento do certificado (cofre, referência no banco, nunca em log, nunca devolvida pela API do painel, só os 4 últimos caracteres na tela).
@@ -391,36 +411,42 @@ cancelled  (a partir de qualquer estado não final, pelo gestor)
 
 ## 12. Endpoints
 
-| Método | Endpoint | Quem | Finalidade |
-|---|---|---|---|
-| GET/POST | `/webhooks/whatsapp` | Meta | Verificação e eventos |
-| GET | `/panel/queue` | gestor/operador | Fila de revisão |
-| GET | `/panel/requests/{id}` | gestor/operador | Detalhe: mensagens, extração da IA, rascunho, XML, erros |
-| PATCH | `/requests/{id}/draft` | gestor/operador | Editar rascunho (revalida XSD) |
-| POST | `/requests/{id}/approve` | gestor | Aprovar emissão |
-| POST | `/requests/{id}/reject` | gestor | Rejeitar com motivo |
-| POST | `/requests/{id}/send` | gestor | Enviar ao cliente (texto editável + anexos) |
-| POST | `/requests/{id}/cancel` | gestor | Cancelar solicitação |
-| CRUD | `/clients`, `/clients/{id}/contacts`, `/clients/{id}/invoice-profiles` | gestor | Cadastros |
-| GET | `/documents/{id}` | gestor/operador | Download de XML/PDF |
-| GET/PUT | `/settings/ai` | gestor | Configurar chave da Claude API, modelos, limite mensal (PUT testa a chave antes de salvar) |
-| GET | `/settings/ai/usage` | gestor | Consumo de tokens do mês por modelo |
-| POST | `/requests/{id}/rtc-preview` | gestor/operador | Recalcular a prévia CBS/IBS manualmente |
-| GET | `/health` | infra | Saúde da API, banco, Redis, DANFSe, RTC Simples |
+Estado: ✅ implementado · ⏳ planejado (etapa).
+
+| Estado | Método | Endpoint | Quem | Finalidade |
+|---|---|---|---|---|
+| ✅ | GET/POST | `/webhooks/whatsapp` | Meta | Verificação e eventos |
+| ✅ | GET/POST | `/panel/login`, `/panel/logout` | todos | Login e logout do painel |
+| ✅ | GET | `/panel/` | autenticado | Página inicial do painel |
+| ✅ | GET | `/session` | autenticado | Usuário atual e token CSRF para a API JSON |
+| ✅ | CRUD | `/clients`, `/clients/{id}/contacts`, `/clients/{id}/invoice-profiles` | gestor | Cadastros (JSON; `DELETE` de cliente/perfil desativa) |
+| ✅ | GET/POST | `/panel/clients/...` | gestor | Telas de cadastros (clientes, contatos, perfis) |
+| ✅ | GET | `/health` | infra | Saúde: banco, Redis, escritório; DANFSe e RTC como `not_configured` até existirem |
+| ⏳ 5 | GET | `/panel/queue` | gestor/operador | Fila de revisão |
+| ⏳ 5 | GET | `/panel/requests/{id}` | gestor/operador | Detalhe: mensagens, extração da IA, rascunho, XML, erros |
+| ⏳ 6 | PATCH | `/requests/{id}/draft` | gestor/operador | Editar rascunho (revalida XSD) |
+| ⏳ 5/7 | POST | `/requests/{id}/approve` | gestor | Aprovar emissão |
+| ⏳ 5 | POST | `/requests/{id}/reject` | gestor | Rejeitar com motivo |
+| ⏳ 9 | POST | `/requests/{id}/send` | gestor | Enviar ao cliente (texto editável + anexos) |
+| ⏳ 5 | POST | `/requests/{id}/cancel` | gestor | Cancelar solicitação |
+| ⏳ 8 | GET | `/documents/{id}` | gestor/operador | Download de XML/PDF |
+| ⏳ 4 | GET/PUT | `/settings/ai` | gestor | Configurar chave da Claude API, modelos, limite mensal (PUT testa a chave antes de salvar) |
+| ⏳ 4 | GET | `/settings/ai/usage` | gestor | Consumo de tokens do mês por modelo |
+| ⏳ 6b | POST | `/requests/{id}/rtc-preview` | gestor/operador | Recalcular a prévia CBS/IBS manualmente |
 
 ---
 
 ## 13. Funcionalidades e critérios de aceite
 
 ### F1 — Recebimento WhatsApp
-- [ ] Webhook verifica assinatura e rejeita requisições inválidas.
-- [ ] Mesma mensagem entregue 2× pela Meta gera 1 registro e 1 solicitação.
-- [ ] Resposta ao webhook em < 1 s; processamento assíncrono.
+- [x] Webhook verifica assinatura e rejeita requisições inválidas.
+- [x] Mesma mensagem entregue 2× pela Meta gera 1 registro e 1 solicitação.
+- [x] Resposta ao webhook em < 1 s; processamento assíncrono.
 
 ### F2 — Identificação do cliente
-- [ ] Telefone cadastrado em `client_contacts` vincula a mensagem ao cliente certo.
-- [ ] Telefone não cadastrado gera solicitação `needs_human` / `unknown_sender` e nenhuma resposta.
-- [ ] Contato sem `autorizado_a_solicitar` gera `needs_human`.
+- [x] Telefone cadastrado em `client_contacts` vincula a mensagem ao cliente certo.
+- [x] Telefone não cadastrado gera solicitação `needs_human` / `unknown_sender` e nenhuma resposta.
+- [x] Contato sem `autorizado_a_solicitar` gera `needs_human`.
 
 ### F3 — Interpretação
 - [ ] "Bom dia, preciso de uma nota fiscal de R$ 1.500,00 referente ao serviço de pintura" → `emitir_nota_fiscal`, valor 1500.00, perfil "Serviço de pintura".
@@ -433,9 +459,9 @@ cancelled  (a partir de qualquer estado não final, pelo gestor)
 - [ ] Suíte de pelo menos 30 mensagens de exemplo em `tests/fixtures/messages/` com resultado esperado; acerto de intenção ≥ 90%.
 
 ### F4 — Cadastros
-- [ ] Gestor cadastra cliente, contatos e perfis pelo painel.
-- [ ] Validação de CNPJ (dígitos), telefone E.164 e campos fiscais obrigatórios do perfil.
-- [ ] Script `scripts/seed.py` cria 1 escritório, 1 gestor, 5 clientes e perfis de teste.
+- [x] Gestor cadastra cliente, contatos e perfis pelo painel.
+- [x] Validação de CNPJ (dígitos), telefone E.164 e campos fiscais obrigatórios do perfil.
+- [x] Script `scripts/seed.py` cria 1 escritório, 1 gestor, 5 clientes e perfis de teste.
 
 ### F5 — DPS
 - [ ] DPS montada a partir de cliente + perfil + valores extraídos.
@@ -484,11 +510,11 @@ Implementar em etapas pequenas, com testes passando ao fim de cada uma. Não ava
 1. ✅ **Fundação** (concluída em 2026-11-24; arquivada em `openspec/changes/archive/2026-11-24-etapa-1-fundacao`, specs em `openspec/specs/`) — `pyproject.toml`, Docker Compose (api, worker, postgres, redis), config via `.env`, Alembic, modelos da seção 7, `/health`, ruff + mypy + pytest no CI local.
 2. ✅ **Cadastros + painel básico** (concluída em 2026-11-24; arquivada em `openspec/changes/archive/2026-11-24-etapa-2-cadastros-painel`) — login, papéis, CRUD de clientes/contatos/perfis, seed.
 3. ✅ **WhatsApp entrada** (concluída em 2026-11-24; arquivada em `openspec/changes/archive/2026-11-24-etapa-3-whatsapp-entrada`) — webhook, assinatura, dedup, gravação de mensagens, identificação do cliente, enfileiramento. Testar com payloads de exemplo da Meta em fixtures.
-4. **IA** — `LLMProvider` com `AnthropicProvider` (structured outputs), tela de configuração da chave do escritório, `llm_calls`, escalonamento Haiku → Sonnet, prompt, schema de saída, casamento com perfis, parser de valor, agrupamento de mensagens, suíte de fixtures da F3.
+4. ⏳ **IA** (mudança `etapa-4-ia` proposta em `openspec/changes/etapa-4-ia`, ainda não aplicada) — `CredentialStore`, `LLMProvider` com `AnthropicProvider` (structured outputs), tela de configuração da chave do escritório, `llm_calls`, escalonamento Haiku → Sonnet, prompt, schema de saída, casamento com perfis, parser de valor, agrupamento de mensagens, suíte de fixtures da F3.
 5. **Workflow + fila de revisão** — máquina de estados, telas de fila e detalhe, aprovar/rejeitar/cancelar.
 6. **DPS** — builder, XSDs oficiais, validação, edição de rascunho no painel.
 6b. **Prévia RTC Simples** — submodule fixado, script de build da base offline, container `rtc-simples`, `RtcCalculator`, tabela `tax_calculations`, bloco na tela de revisão, testes de regressão.
-7. **Emissão** — `CredentialStore`, assinatura, cliente mTLS, tratamento de respostas, idempotência. Testes com respx; teste real manual em Produção Restrita.
+7. **Emissão** — reaproveita o `CredentialStore` (criado na etapa 4) para o certificado A1, assinatura, cliente mTLS, tratamento de respostas, idempotência. Testes com respx; teste real manual em Produção Restrita.
 8. **DANFSe** — container, cliente HTTP, armazenamento do PDF.
 9. **Envio ao cliente** — `send_to_client`, janela de 24 h / template, status de entrega, teste da guarda.
 10. **Fechamento** — auditoria completa, README com setup, roteiro de teste ponta a ponta.
@@ -507,15 +533,18 @@ Portão de qualidade local: `scripts/check.sh` (ruff + mypy + pytest). Setup: `R
 - Segurança: `core/security/` (Argon2 em `passwords.py`, CSRF, dependências `current_user`/`require_gestor`/`verify_csrf`); sessão por cookie assinado (`AppSessionMiddleware` em `apps/api/main.py`). Auditoria: `core/audit.record()`.
 - Cadastros: `modules/clients/` (`validation.py` CNPJ/UF/IBGE/alíquota, `phone.py` E.164, `schemas.py`, `service.py` com isolamento por tenant, 404/409 e auditoria). API JSON em `apps/api/routers/clients.py`; painel Jinja2 em `apps/panel/` (rotas `auth.py`, `clients.py`, templates, `static/` com htmx local).
 - API: `apps/api/main.py` + `routers/health.py`, `session.py`, `clients.py`, `whatsapp.py`; worker RQ em `apps/worker/main.py` e jobs em `apps/worker/jobs.py`.
-- WhatsApp entrada: `modules/whatsapp/` (`signature.py`, `parser.py` puro, `ingestion.py`, `queue.py` com `JobQueue`/`FakeJobQueue`, `dedup.py`); `modules/requests/intake.py` identifica o cliente (telefone do remetente, tolerante ao 9º dígito via `phone_variants`) e cria a `service_request` (`received` ou `needs_human`). A requisição só grava e enfileira; o worker processa. **Não existe cliente de envio do WhatsApp** (um teste garante); fixtures em `tests/fixtures/whatsapp/`. Uma solicitação por mensagem (agrupamento fica na etapa 4).
+- WhatsApp entrada: `modules/whatsapp/` (`signature.py`, `parser.py` puro, `ingestion.py`, `queue.py` com `JobQueue`/`FakeJobQueue`, `dedup.py`); `modules/requests/intake.py` identifica o cliente (telefone do remetente, tolerante ao 9º dígito via `phone_variants`) e cria a `service_request` (`received` ou `needs_human`). A requisição só grava e enfileira; o worker processa. **Não existe cliente de envio do WhatsApp** (um teste garante); fixtures em `tests/fixtures/whatsapp/`. Hoje uma solicitação por mensagem (o agrupamento em sequência entra na etapa 4).
 - Convenções do código: e-mails de usuário em minúsculas; CNPJ sem máscara; alíquota de ISS em percentual (0–5, `Decimal`); telefone único por escritório; clientes/perfis são desativados, não apagados.
 - Escritório único: `core/tenancy.py` (`get_office`), `scripts/bootstrap_office.py` (`bootstrap_office`, roda no start do container `api`; variáveis `OFFICE_*`); `/health` informa `office` (`ok`/`not_configured`); o painel mostra o nome do escritório.
 - Dev: `SEED_PASSWORD=... [SEED_CONTACT_PHONE=...] uv run python -m scripts.seed` (só `APP_ENV=dev`) reutiliza o bootstrap e cria operador demo, 5 clientes, contatos e perfis; `SEED_CONTACT_PHONE` vira o contato autorizado do primeiro cliente (teste real via WhatsApp).
 - Testes: `tests/unit` (sem serviços) e `tests/integration` (PostgreSQL/Redis do Compose; `docker compose up -d postgres redis`; fixtures `engine`, `session`, `app_client`).
+- Specs vigentes em `openspec/specs/` (8): `app-configuration`, `client-registry`, `data-persistence`, `health-monitoring`, `inbound-processing`, `office-setup`, `panel-authentication`, `whatsapp-webhook`.
+- Qualidade: `scripts/check.sh` roda ruff, mypy (estrito em `core`, `modules`, `database`) e pytest; 196 testes passando em 2026-11-24.
 - Comandos: `uv sync`, `scripts/check.sh`, `uv run alembic upgrade head`, `docker compose up -d --build`.
+- O que já funciona de ponta a ponta: login do gestor → cadastro de clientes/contatos/perfis → mensagem assinada no webhook → mensagem gravada sem duplicar → solicitação `received`/`needs_human` no banco (ainda sem tela de fila). Nada é enviado ao cliente.
 - Todo trabalho novo segue o ciclo OpenSpec acima; ao concluir uma etapa, atualizar esta seção e o status.
 
-**Status:** etapas 1, 2 e 3 concluídas; ajuste de escritório único aplicado (arquivado em `openspec/changes/archive/2026-11-24-mvp-escritorio-unico`) · próxima: etapa 4 (IA).
+**Status:** etapas 1, 2 e 3 concluídas e arquivadas; ajuste de escritório único aplicado (arquivado em `openspec/changes/archive/2026-11-24-mvp-escritorio-unico`) · próxima: etapa 4 (IA), já proposta (`etapa-4-ia`), aguardando `/opsx:apply`.
 
 ## 15. Convenções
 
@@ -530,10 +559,13 @@ Portão de qualidade local: `scripts/check.sh` (ruff + mypy + pytest). Setup: `R
 
 ## 16. Variáveis de ambiente (`.env.example`)
 
+Espelha o `.env.example` do repositório. A etapa 4 acrescenta `CREDENTIAL_MASTER_KEY`, `CREDENTIALS_DIR`, `AI_GROUP_WINDOW_SECONDS` e `LLM_MAX_TOKENS`.
+
 ```
 APP_ENV=dev
-DATABASE_URL=postgresql+psycopg://...
-REDIS_URL=redis://redis:6379/0
+DATABASE_URL=postgresql+psycopg://contabil:contabil@localhost:5432/contabil
+REDIS_URL=redis://localhost:6379/0
+SESSION_SECRET=                  # obrigatório fora de dev; gere com: python -c "import secrets;print(secrets.token_urlsafe(48))"
 
 WHATSAPP_PHONE_NUMBER_ID=
 WHATSAPP_ACCESS_TOKEN=
@@ -551,13 +583,20 @@ LLM_CONFIDENCE_THRESHOLD=0.80
 ANTHROPIC_API_KEY_DEV=                   # só para desenvolvimento/testes manuais; nunca em produção
 STT_ENABLED=false                        # transcrição de áudio local (faster-whisper)
 
+# Escritório único de teste (opcional; sem estes valores o bootstrap é ignorado)
+OFFICE_NAME=
+OFFICE_CNPJ=
+OFFICE_GESTOR_NAME=Gestor
+OFFICE_GESTOR_EMAIL=
+OFFICE_GESTOR_PASSWORD=          # se vazio, uma senha aleatória é gerada e exibida uma única vez
+
 NFSE_AMBIENTE=producao_restrita  # qualquer outro valor bloqueia a inicialização no MVP
 NFSE_BASE_URL=                   # URL da Produção Restrita conforme manual vigente
 NFSE_XSD_VERSION=
 CERTS_DIR=/run/secrets/certs
 
-DANFSE_URL=http://danfse:8080
-RTC_SIMPLES_URL=http://rtc-simples:8080   # porta conforme README oficial
+DANFSE_URL=                      # etapa 8: http://danfse:8080
+RTC_SIMPLES_URL=                 # etapa 6b: http://rtc-simples:8080 (porta conforme README oficial)
 RTC_SIMPLES_PROFILE=offline               # offline | online
 RTC_TIMEOUT_SECONDS=5
 STORAGE_DIR=/data/documents
@@ -598,6 +637,6 @@ Métricas de aceite:
 2. ~~Provedor de LLM~~ **Definido:** Claude API com a chave do próprio escritório (seção 8.6). Falta o escritório piloto criar a conta no console da Anthropic, gerar a chave e definir um limite de gasto mensal.
 3. Se o gestor quer receber notificação no próprio WhatsApp a cada nova solicitação ou só pelo painel.
 4. Texto do template da Meta para envio fora da janela de 24 h.
-5. Política para mensagens de áudio (transcrever no MVP ou mandar direto para `needs_human`).
+5. ~~Política para mensagens de áudio~~ **Definido (etapa 4):** áudio vai para `needs_human`; a interface `SpeechToText` existe só como declaração (implementação nula), sem transcrição nem download de mídia por ora.
 6. Para cada cliente de teste: anexo do Simples, opção de apuração de IBS/CBS (no DAS ou regime regular) e cClassTrib/NBS de cada serviço — necessários para a prévia RTC.
 7. Qual tag da Calculadora RTC – Simples Nacional fixar (a mais recente estável na data de início da etapa 6b).
