@@ -8,9 +8,9 @@ from sqlalchemy.orm import Session, sessionmaker
 from core.ai.provider import ProviderFactory, anthropic_provider_factory
 from core.config import Settings, get_settings
 from core.security.credentials import CredentialStore, make_credential_store
+from core.workflow.states import RECEIVED
 from database.session import make_engine, make_session_factory
 from modules.requests.analysis import analyze_request as analysis
-from modules.requests.intake import RECEIVED
 from modules.requests.intake import process_inbound_message as intake
 from modules.whatsapp.queue import JobQueue, RqJobQueue
 

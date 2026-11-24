@@ -4,11 +4,8 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 
 from core.ai.schemas import Extraction
+from core.workflow.states import AWAITING_INFO, AWAITING_REVIEW, NEEDS_HUMAN
 from modules.requests.profiles import ProfileMatch, ProfileRef
-
-NEEDS_HUMAN = "needs_human"
-AWAITING_INFO = "awaiting_info"
-AWAITING_REVIEW = "awaiting_review"
 
 INTENT_NOTES = {
     "atendimento_humano": "Cliente pediu atendimento humano",

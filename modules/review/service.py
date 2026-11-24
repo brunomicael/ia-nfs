@@ -1,0 +1,386 @@
+"""Review queue and manager actions (approve / reject / cancel).
+
+Nothing here talks to WhatsApp: no action of the queue sends anything to the client.
+"""
+
+import hashlib
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import or_, select
+from sqlalchemy.orm import Session
+
+from core.audit import record
+from core.workflow.machine import allowed_targets, transition
+from core.workflow.states import (
+    ALL_STATES,
+    APPROVED_EMISSION,
+    AWAITING_INFO,
+    AWAITING_REVIEW,
+    CANCELLED,
+    FINAL,
+    NEEDS_HUMAN,
+    REJECTED,
+)
+from database.models import (
+    Approval,
+    AuditLog,
+    Client,
+    InvoiceProfile,
+    LlmCall,
+    Message,
+    NfseDraft,
+    ServiceRequest,
+    User,
+)
+
+ALL_STATUSES = "all"
+
+
+class RequestNotFoundError(Exception):
+    pass
+
+
+class ApprovalBlockedError(Exception):
+    """The approval preconditions are not met (message is shown to the manager)."""
+
+
+class ReasonRequiredError(Exception):
+    pass
+
+
+# ---- pure helpers --------------------------------------------------------------------------
+
+
+def can_approve(status: str, draft: NfseDraft | None) -> tuple[bool, str | None]:
+    """Approval needs a request under review and a draft with a present, error-free DPS."""
+    if status != AWAITING_REVIEW:
+        return False, "A solicitação não está aguardando revisão"
+    if draft is None:
+        return False, "Não há rascunho de nota para aprovar"
+    if not draft.dps_xml:
+        return False, "DPS ainda não gerada: a aprovação só é possível com DPS válida"
+    if draft.validation_errors:
+        return False, "DPS com erros de validação: " + "; ".join(draft.validation_errors)
+    return True, None
+
+
+_QUESTIONS = {
+    "amount": "qual é o valor da nota fiscal",
+    "tomador.documento": "qual é o CPF ou CNPJ do tomador",
+    "tomador.nome": "qual é o nome do tomador",
+    "descricao": "qual é a descrição do serviço",
+    "competence": "qual é o mês de competência",
+}
+
+
+def suggest_question(missing_fields: list[str]) -> str:
+    """A draft question for the manager to edit and (in step 9) send. Never sent from here."""
+    items = [_QUESTIONS.get(f, f"informe: {f}") for f in missing_fields] or [
+        "pode detalhar o que precisa"
+    ]
+    if len(items) == 1:
+        return f"Olá! Para emitir a sua nota fiscal, preciso saber: {items[0]}?"
+    listed = "; ".join(f"{i}) {text}" for i, text in enumerate(items, start=1))
+    return f"Olá! Para emitir a sua nota fiscal, preciso de algumas informações: {listed}."
+
+
+def build_snapshot(draft: NfseDraft) -> dict[str, Any]:
+    """Exactly what an approval covers: amount, profile, taker and the DPS hash."""
+    dps_hash = hashlib.sha256((draft.dps_xml or "").encode()).hexdigest()
+    return {
+        "valor": str(draft.valor),
+        "profile_id": str(draft.profile_id) if draft.profile_id else None,
+        "tomador": draft.tomador,
+        "dps_sha256": dps_hash,
+        "draft_versao": draft.versao,
+    }
+
+
+def approval_still_valid(approval: Approval, draft: NfseDraft | None) -> bool:
+    """False as soon as the draft differs from what was approved."""
+    return (
+        draft is not None
+        and approval.acao == "approve_emission"
+        and approval.payload_snapshot == build_snapshot(draft)
+    )
+
+
+# ---- queue ---------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class QueueItem:
+    id: uuid.UUID
+    status: str
+    client_name: str | None
+    intent: str | None
+    confidence: float | None
+    summary: str | None
+    created_at: datetime
+    message_count: int
+
+
+def list_queue(
+    session: Session,
+    user: User,
+    *,
+    status: str | None = None,
+    client_id: uuid.UUID | None = None,
+) -> list[QueueItem]:
+    """Oldest first. Default: every non-final state; ``status="all"`` shows everything."""
+    stmt = (
+        select(ServiceRequest, Client.razao_social)
+        .join(Client, Client.id == ServiceRequest.client_id, isouter=True)
+        .where(ServiceRequest.tenant_id == user.tenant_id)
+        .order_by(ServiceRequest.created_at.asc(), ServiceRequest.id.asc())
+    )
+    if status in (None, ""):
+        stmt = stmt.where(ServiceRequest.status.notin_(FINAL))
+    elif status != ALL_STATUSES:
+        stmt = stmt.where(ServiceRequest.status == status)
+    if client_id is not None:
+        stmt = stmt.where(ServiceRequest.client_id == client_id)
+    return [
+        QueueItem(
+            id=r.id, status=r.status, client_name=name, intent=r.intent,
+            confidence=float(r.confidence) if r.confidence is not None else None,
+            summary=r.review_notes, created_at=r.created_at, message_count=len(r.message_ids),
+        )
+        for r, name in session.execute(stmt)
+    ]  # fmt: skip
+
+
+def known_statuses() -> list[str]:
+    return sorted(ALL_STATES)
+
+
+# ---- detail --------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class TimelineItem:
+    at: datetime
+    actor: str
+    text: str
+    ok: bool = True
+
+
+@dataclass(frozen=True)
+class ApprovalCheck:
+    allowed: bool
+    reason: str | None
+
+
+@dataclass
+class RequestDetail:
+    request: ServiceRequest
+    client: Client | None
+    messages: list[Message]
+    profile: InvoiceProfile | None
+    draft: NfseDraft | None
+    alerts: list[str]
+    timeline: list[TimelineItem]
+    approve: ApprovalCheck
+    can_reject: bool
+    can_cancel: bool
+    suggested_question: str | None
+    extracted: dict[str, Any] = field(default_factory=dict)
+
+
+def get_request(session: Session, user: User, request_id: uuid.UUID) -> ServiceRequest:
+    request = session.scalar(
+        select(ServiceRequest).where(
+            ServiceRequest.id == request_id, ServiceRequest.tenant_id == user.tenant_id
+        )
+    )
+    if request is None:
+        raise RequestNotFoundError("Solicitação não encontrada")
+    return request
+
+
+def latest_draft(session: Session, request: ServiceRequest) -> NfseDraft | None:
+    return session.scalar(
+        select(NfseDraft)
+        .where(NfseDraft.request_id == request.id, NfseDraft.tenant_id == request.tenant_id)
+        .order_by(NfseDraft.versao.desc())
+    )
+
+
+def _actor_name(session: Session, actor: str, cache: dict[str, str]) -> str:
+    if actor == "system":
+        return "Sistema"
+    if actor == "llm":
+        return "IA"
+    if actor not in cache:
+        try:
+            user = session.get(User, uuid.UUID(actor))
+        except ValueError:
+            user = None
+        cache[actor] = user.nome if user else actor[:8]
+    return cache[actor]
+
+
+def _describe(entry: AuditLog) -> tuple[str, bool]:
+    d = entry.detalhes or {}
+    ok = entry.resultado in ("ok", None)
+    match entry.acao:
+        case "message_received":
+            return f"Mensagem recebida ({d.get('tipo', 'texto')})", ok
+        case "request_created":
+            return f"Solicitação criada com status {d.get('status', '?')}", ok
+        case "request_extended":
+            return "Nova mensagem agrupada nesta solicitação", ok
+        case "state_transition":
+            note = f" — {d['motivo']}" if d.get("motivo") else ""
+            if entry.resultado == "invalid_transition":
+                return f"Transição recusada: {d.get('from')} → {d.get('to')}{note}", False
+            return f"Status: {d.get('from')} → {d.get('to')}{note}", ok
+        case "llm_call":
+            tokens = int(d.get("input_tokens", 0)) + int(d.get("output_tokens", 0))
+            return f"Chamada à IA ({d.get('modelo')}, {d.get('status')}, {tokens} tokens)", ok
+        case "ai_decision":
+            return f"Decisão da IA: {d.get('status')}", ok
+        case "ai_flagged":
+            return f"Encaminhada ao gestor: {d.get('motivo')}", ok
+        case "approval_recorded":
+            return f"Registro de {d.get('acao')}", ok
+        case _:
+            return entry.acao, ok
+
+
+def _timeline(session: Session, request: ServiceRequest) -> list[TimelineItem]:
+    call_ids = [
+        str(i) for i in session.scalars(select(LlmCall.id).where(LlmCall.request_id == request.id))
+    ]
+    related = [str(i) for i in request.message_ids]
+    conditions = [
+        (AuditLog.entidade == "service_requests") & (AuditLog.entidade_id == str(request.id))
+    ]
+    if related:
+        conditions.append((AuditLog.entidade == "messages") & (AuditLog.entidade_id.in_(related)))
+    if call_ids:
+        conditions.append((AuditLog.entidade == "llm_calls") & (AuditLog.entidade_id.in_(call_ids)))
+    entries = session.scalars(
+        select(AuditLog)
+        .where(AuditLog.tenant_id == request.tenant_id, or_(*conditions))
+        .order_by(AuditLog.created_at.asc(), AuditLog.id.asc())
+    )
+    names: dict[str, str] = {}
+    items = []
+    for entry in entries:
+        text, ok = _describe(entry)
+        items.append(
+            TimelineItem(entry.created_at, _actor_name(session, entry.actor, names), text, ok)
+        )
+    return items
+
+
+def get_detail(session: Session, user: User, request_id: uuid.UUID) -> RequestDetail:
+    request = get_request(session, user, request_id)
+    client = session.get(Client, request.client_id) if request.client_id else None
+    messages = list(
+        session.scalars(
+            select(Message).where(Message.id.in_(request.message_ids)).order_by(Message.created_at)
+        )
+    )
+    draft = latest_draft(session, request)
+    profile_id = (request.extracted or {}).get("profile_id") or (
+        str(draft.profile_id) if draft and draft.profile_id else None
+    )
+    profile = session.get(InvoiceProfile, uuid.UUID(profile_id)) if profile_id else None
+    ok, reason = can_approve(request.status, draft)
+    targets = allowed_targets(request.status)
+    return RequestDetail(
+        request=request,
+        client=client,
+        messages=messages,
+        profile=profile,
+        draft=draft,
+        alerts=list((request.extracted or {}).get("alerts") or []),
+        timeline=_timeline(session, request),
+        approve=ApprovalCheck(ok, reason),
+        can_reject=REJECTED in targets,
+        can_cancel=CANCELLED in targets,
+        suggested_question=(
+            suggest_question(request.missing_fields) if request.status == "awaiting_info" else None
+        ),
+        extracted=request.extracted or {},
+    )
+
+
+# ---- actions -------------------------------------------------------------------------------
+
+
+def _audit_approval(
+    session: Session, user: User, request: ServiceRequest, approval: Approval
+) -> None:
+    record(session, tenant_id=request.tenant_id, actor=str(user.id), acao="approval_recorded",
+           entidade="service_requests", entidade_id=request.id,
+           detalhes={"acao": approval.acao, "approval_id": str(approval.id)})  # fmt: skip
+
+
+def approve(session: Session, user: User, request_id: uuid.UUID) -> Approval:
+    """Approve the emission. Only records the approval: nothing is issued here (step 7)."""
+    request = get_request(session, user, request_id)
+    draft = latest_draft(session, request)
+    ok, reason = can_approve(request.status, draft)
+    if not ok or draft is None:
+        raise ApprovalBlockedError(reason or "Aprovação não permitida")
+    transition(session, request, APPROVED_EMISSION, actor=str(user.id), reason="Emissão aprovada")
+    approval = Approval(
+        tenant_id=request.tenant_id, request_id=request.id, user_id=user.id,
+        acao="approve_emission", payload_snapshot=build_snapshot(draft), usado=False,
+    )  # fmt: skip
+    session.add(approval)
+    session.flush()
+    _audit_approval(session, user, request, approval)
+    return approval
+
+
+def reject(session: Session, user: User, request_id: uuid.UUID, reason: str | None) -> Approval:
+    motivo = (reason or "").strip()
+    if not motivo:
+        raise ReasonRequiredError("Informe o motivo da rejeição")
+    request = get_request(session, user, request_id)
+    request.review_notes = motivo
+    transition(session, request, REJECTED, actor=str(user.id), reason=motivo)
+    approval = Approval(
+        tenant_id=request.tenant_id, request_id=request.id, user_id=user.id,
+        acao="reject", payload_snapshot={"motivo": motivo}, usado=False,
+    )  # fmt: skip
+    session.add(approval)
+    session.flush()
+    _audit_approval(session, user, request, approval)
+    return approval
+
+
+def cancel(
+    session: Session, user: User, request_id: uuid.UUID, reason: str | None = None
+) -> ServiceRequest:
+    request = get_request(session, user, request_id)
+    motivo = (reason or "").strip() or None
+    if motivo:
+        previous = request.review_notes
+        request.review_notes = (
+            f"{previous}\nCancelada: {motivo}" if previous else f"Cancelada: {motivo}"
+        )
+    transition(session, request, CANCELLED, actor=str(user.id), reason=motivo)
+    return request
+
+
+def pending_count(session: Session, user: User) -> int:
+    """Requests that need the manager's attention (for the home page)."""
+
+    return len(
+        list(
+            session.scalars(
+                select(ServiceRequest.id).where(
+                    ServiceRequest.tenant_id == user.tenant_id,
+                    ServiceRequest.status.in_((NEEDS_HUMAN, AWAITING_INFO, AWAITING_REVIEW)),
+                )
+            )
+        )
+    )

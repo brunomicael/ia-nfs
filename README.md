@@ -63,6 +63,19 @@ curl -i -H "Content-Type: application/json" -H "X-Hub-Signature-256: $SIG" --dat
 A solicitação aparece em `service_requests` (o painel da fila chega na etapa 5). Reenviar o mesmo evento
 não duplica nada.
 
+## Fila de revisão e workflow (etapa 5)
+
+- **Fila:** `/panel/queue` (gestor e operador) lista as solicitações da mais antiga para a mais recente, com
+  filtros por status e cliente; por padrão mostra as não finalizadas. **Detalhe:** `/panel/requests/{id}`
+  mostra mensagens, resumo e confiança da IA, campos extraídos, perfil aplicado, prévia do rascunho,
+  alertas e a linha do tempo da auditoria. Em `awaiting_info` há um texto sugerido para perguntar ao cliente
+  (apenas exibido: nada é enviado automaticamente).
+- **Ações do gestor** (painel e API `POST /requests/{id}/approve|reject|cancel`): aprovar só é possível com
+  DPS presente e sem erros (até a etapa 6 o botão fica desabilitado com o motivo); rejeitar exige motivo;
+  cancelar vale para qualquer estado não final. Nenhuma ação envia mensagem ao cliente nem emite nota.
+- **Máquina de estados** (`core/workflow`): toda mudança de status passa por `transition()`, é auditada
+  (inclusive as recusadas) e serializada por trava de linha. Um teste impede gravar `status` fora dela.
+
 ## IA: interpretação dos pedidos (etapa 4)
 
 A IA usa a **conta Anthropic do próprio escritório** (BYOK). O custo fica na conta do escritório.

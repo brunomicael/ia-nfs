@@ -22,6 +22,8 @@ from core.ai.tools import ToolRouter
 from core.audit import record
 from core.config import Settings
 from core.security.credentials import CredentialError, CredentialStore
+from core.workflow.machine import transition
+from core.workflow.states import AWAITING_REVIEW, PROCESSING, RECEIVED
 from database.models import (
     InvoiceProfile,
     Message,
@@ -30,7 +32,7 @@ from database.models import (
 )
 from modules.ai_settings.usage import cap_reached
 from modules.requests.amounts import parse_brl_amounts
-from modules.requests.decision import AWAITING_REVIEW, decide
+from modules.requests.decision import decide
 from modules.requests.documents import extract_documents, redact_documents
 from modules.requests.profiles import match_profile
 
@@ -101,7 +103,7 @@ def analyze_request(
     request = session.scalar(
         select(ServiceRequest).where(ServiceRequest.id == request_id).with_for_update()
     )
-    if request is None or request.status != "received" or not request.message_ids:
+    if request is None or request.status != RECEIVED or not request.message_ids:
         return "skipped"
 
     # Quiet period: a later message re-scheduled its own job, so this one does nothing.
@@ -112,8 +114,7 @@ def analyze_request(
     if last is not None and now - last < window:
         return "too_early"
 
-    request.status = "processing"  # claim (the row is locked)
-    session.flush()
+    transition(session, request, PROCESSING, actor="system", reason="análise de IA iniciada")
     tenant_id = request.tenant_id
     tenant_settings = session.scalar(
         select(TenantSettings).where(TenantSettings.tenant_id == tenant_id)
@@ -191,13 +192,15 @@ def analyze_request(
     request.extracted = extracted
     request.confidence = Decimal(str(round(extraction.confidence, 3)))
     request.missing_fields = decision.missing_fields
-    request.status = decision.status
     request.review_notes = (
         extraction.summary_for_manager
         if decision.status == AWAITING_REVIEW
         else decision.review_notes
     )
-    session.flush()
+    transition(
+        session, request, decision.status, actor="system",
+        reason=request.review_notes or decision.review_notes,
+    )  # fmt: skip
 
     if decision.status == AWAITING_REVIEW and decision.profile and decision.amount is not None:
         profile = session.get(InvoiceProfile, decision.profile.id)

@@ -3,20 +3,22 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.responses import Response
 from starlette.types import ASGIApp
 
-from apps.api.routers import clients, health, session, settings_ai, whatsapp
+from apps.api.routers import clients, health, requests, session, settings_ai, whatsapp
 from apps.panel import auth as panel_auth
 from apps.panel import clients as panel_clients
+from apps.panel import queue as panel_queue
 from apps.panel import settings_ai as panel_settings_ai
 from apps.panel.common import STATIC_DIR
 from core.config import get_settings
 from core.security.deps import NotAuthenticated
 from modules.clients.service import ConflictError, NotFoundError
+from modules.review.service import RequestNotFoundError
 
 logger = logging.getLogger(__name__)
 
@@ -59,17 +61,26 @@ async def conflict_handler(_request: Request, exc: Exception) -> Response:
     return JSONResponse({"detail": str(exc)}, status_code=409)
 
 
+async def request_not_found_handler(request: Request, exc: Exception) -> Response:
+    if request.url.path.startswith("/panel"):
+        return HTMLResponse("<h1>Solicitação não encontrada</h1>", status_code=404)
+    return JSONResponse({"detail": str(exc)}, status_code=404)
+
+
 app = FastAPI(title="contabil-ai", lifespan=lifespan)
 app.add_middleware(AppSessionMiddleware)
 app.add_exception_handler(NotAuthenticated, not_authenticated_handler)
 app.add_exception_handler(NotFoundError, not_found_handler)
 app.add_exception_handler(ConflictError, conflict_handler)
+app.add_exception_handler(RequestNotFoundError, request_not_found_handler)
 app.mount("/panel/static", StaticFiles(directory=STATIC_DIR), name="panel-static")
 app.include_router(health.router)
 app.include_router(session.router)
 app.include_router(clients.router)
 app.include_router(settings_ai.router)
+app.include_router(requests.router)
 app.include_router(whatsapp.router)
 app.include_router(panel_auth.router)
 app.include_router(panel_clients.router)
+app.include_router(panel_queue.router)
 app.include_router(panel_settings_ai.router)

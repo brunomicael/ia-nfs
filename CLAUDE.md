@@ -53,11 +53,11 @@ Estas regras valem para todo o código. Se uma tarefa parecer exigir quebrá-las
 | F3 | Interpretação da solicitação com IA (intenção + campos) | ✅ etapa 4 (precisão do modelo real ainda a medir com `tests/manual/eval_intents.py`) |
 | F4 | Cadastro de clientes e modelos fiscais (painel) | ✅ etapa 2 |
 | F5 | Preparação e validação da DPS (XML + XSD) | — etapa 6 |
-| F6 | Fila de revisão do gestor (painel) — editar, aprovar, rejeitar | — etapa 5 |
+| F6 | Fila de revisão do gestor (painel) — editar, aprovar, rejeitar | ✅ etapa 5 (fila, detalhe, aprovar/rejeitar/cancelar; editar rascunho e DPS: etapa 6) |
 | F7 | Emissão da NFS-e em Produção Restrita após aprovação | — etapa 7 |
 | F8 | Geração do DANFSe (PDF) via gerador oficial | — etapa 8 |
 | F9 | Envio ao cliente pelo WhatsApp **somente** por ação do gestor | — etapa 9 |
-| F10 | Auditoria e histórico por solicitação | 🟡 parcial (cadastros, login, recebimento, chamadas de IA e decisões já auditados; fechamento na etapa 10) |
+| F10 | Auditoria e histórico por solicitação | 🟡 parcial (cadastros, login, recebimento, IA, toda transição de estado e aprovações auditados, com linha do tempo no detalhe; emissão e envio nas etapas 7 e 9) |
 | F11 | Prévia informativa de CBS/IBS via Calculadora RTC – Simples Nacional (código aberto da Receita) | — etapa 6b |
 
 ### Fora do escopo (não implementar)
@@ -158,21 +158,22 @@ ia-nfs/
 ├── openspec/                ✅ specs vigentes (`specs/`), mudanças ativas e arquivadas (`changes/`)
 ├── .claude/                 ✅ skills/comandos do OpenSpec
 ├── apps/
-│   ├── api/                 ✅ main.py, routers/ (health, session, clients, whatsapp, settings_ai), deps/ai.py
+│   ├── api/                 ✅ main.py, routers/ (health, session, clients, whatsapp, settings_ai, requests), deps/ai.py
 │   ├── worker/              ✅ main.py (RQ com scheduler), jobs.py (process_inbound_message, analyze_request)
-│   └── panel/               ✅ auth.py, clients.py, settings_ai.py, forms.py, common.py, templates/, static/ (htmx local)
+│   └── panel/               ✅ auth.py, clients.py, settings_ai.py, queue.py, forms.py, common.py, templates/, static/ (htmx local)
 ├── core/
 │   ├── config.py            ✅ Settings
 │   ├── tenancy.py           ✅ get_office (escritório único)
 │   ├── security/            ✅ passwords, csrf, deps (auth/papéis), credentials (CredentialStore); ⏳ guarda de envio (etapa 9)
 │   ├── audit/               ✅ record()
 │   ├── ai/                  ✅ provider (LLMProvider/AnthropicProvider/Fake), schemas (Extraction), prompts, calls (escalonamento + llm_calls), tools (ToolRouter), keys, stt (interface)
-│   └── workflow/            ⏳ etapa 5: máquina de estados
+│   └── workflow/            ✅ states (ciclo de vida), machine (`transition()` auditada e serializada)
 ├── modules/
 │   ├── whatsapp/            ✅ signature, parser, ingestion, queue, dedup; ⏳ cliente de envio (etapa 9)
 │   ├── clients/             ✅ validation, phone, schemas, service
 │   ├── requests/            ✅ intake (identificação, criação e agrupamento), analysis (pipeline da IA), amounts, documents, profiles, decision
 │   ├── ai_settings/         ✅ service (chave/modelos/limites/alertas), usage (consumo mensal)
+│   ├── review/              ✅ service (fila, detalhe, linha do tempo, aprovar/rejeitar/cancelar, snapshot de aprovação)
 │   ├── nfse/                ⏳ etapas 6 e 7
 │   ├── danfse/              ⏳ etapa 8
 │   ├── rtc/                 ⏳ etapa 6b
@@ -393,7 +394,8 @@ received
 cancelled  (a partir de qualquer estado não final, pelo gestor)
 ```
 
-- **Hoje** (etapa 3), o recebimento cria a solicitação direto em `received` (cliente autorizado) ou `needs_human` (remetente desconhecido, contato não autorizado, cliente inativo, mídia). Os demais estados só passam a existir com a etapa 4 em diante; a etapa 4 deixa o pedido completo em `awaiting_review` **com rascunho sem XML** (interino até a etapa 6; a aprovação só é habilitada com DPS válida).
+- **Máquina de estados implementada (etapa 5):** `core/workflow` define as transições acima; toda mudança de status usa `transition()` (auditada, inclusive as recusadas, com trava de linha) e um teste impede gravar `status` fora de `core/workflow`. `needs_human` só sai por cancelamento; `awaiting_info → awaiting_review` está reservada à etapa 6; os estados de emissão existem na tabela e só são usados na etapa 7.
+- Origem dos estados hoje: o recebimento cria a solicitação direto em `received` (cliente autorizado) ou `needs_human` (remetente desconhecido, contato não autorizado, cliente inativo, mídia). Os demais estados só passam a existir com a etapa 4 em diante; a etapa 4 deixa o pedido completo em `awaiting_review` **com rascunho sem XML** (interino até a etapa 6; a aprovação só é habilitada com DPS válida).
 - Transições implementadas numa máquina de estados central (`core/workflow`). Transição inválida = exceção + auditoria.
 - `awaiting_info`: o sistema **não** pergunta ao cliente. O painel mostra os campos faltantes e sugere um texto de pergunta; o gestor edita e envia (mesmo caminho `send_to_client`, com aprovação do tipo `approve_send`).
 
@@ -424,13 +426,14 @@ Estado: ✅ implementado · ⏳ planejado (etapa).
 | ✅ | CRUD | `/clients`, `/clients/{id}/contacts`, `/clients/{id}/invoice-profiles` | gestor | Cadastros (JSON; `DELETE` de cliente/perfil desativa) |
 | ✅ | GET/POST | `/panel/clients/...` | gestor | Telas de cadastros (clientes, contatos, perfis) |
 | ✅ | GET | `/health` | infra | Saúde: banco, Redis, escritório; DANFSe e RTC como `not_configured` até existirem |
-| ⏳ 5 | GET | `/panel/queue` | gestor/operador | Fila de revisão |
-| ⏳ 5 | GET | `/panel/requests/{id}` | gestor/operador | Detalhe: mensagens, extração da IA, rascunho, XML, erros |
+| ✅ | GET | `/panel/queue` | gestor/operador | Fila de revisão (ordem por antiguidade; filtros por status e cliente) |
+| ✅ | GET | `/panel/requests/{id}` | gestor/operador | Detalhe: mensagens, extração da IA, rascunho, erros, linha do tempo (XML: etapa 6) |
 | ⏳ 6 | PATCH | `/requests/{id}/draft` | gestor/operador | Editar rascunho (revalida XSD) |
-| ⏳ 5/7 | POST | `/requests/{id}/approve` | gestor | Aprovar emissão |
-| ⏳ 5 | POST | `/requests/{id}/reject` | gestor | Rejeitar com motivo |
+| ✅ | POST | `/requests/{id}/approve` | gestor | Aprovar emissão (exige DPS válida; só registra a aprovação, a emissão é a etapa 7) |
+| ✅ | POST | `/requests/{id}/reject` | gestor | Rejeitar com motivo |
 | ⏳ 9 | POST | `/requests/{id}/send` | gestor | Enviar ao cliente (texto editável + anexos) |
-| ⏳ 5 | POST | `/requests/{id}/cancel` | gestor | Cancelar solicitação |
+| ✅ | POST | `/requests/{id}/cancel` | gestor | Cancelar solicitação |
+| ✅ | POST | `/panel/requests/{id}/approve\|reject\|cancel` | gestor | Ações pelo painel (formulários com CSRF) |
 | ⏳ 8 | GET | `/documents/{id}` | gestor/operador | Download de XML/PDF |
 | ✅ | GET/PUT | `/settings/ai` | gestor | Configurar chave da Claude API, modelos, limite mensal (PUT testa a chave antes de salvar) |
 | ✅ | GET | `/settings/ai/usage` | gestor | Consumo de tokens do mês por modelo |
@@ -472,9 +475,9 @@ Estado: ✅ implementado · ⏳ planejado (etapa).
 - [ ] Rascunho editado pelo gestor é revalidado antes de permitir aprovação.
 
 ### F6 — Fila de revisão
-- [ ] Fila ordenada por antiguidade, com filtros por status e cliente.
-- [ ] Tela de detalhe mostra: mensagens originais, resumo da IA, confiança, campos extraídos, perfil aplicado, prévia da nota, erros.
-- [ ] Botão "Aprovar" só habilitado com DPS válida e papel `gestor`.
+- [x] Fila ordenada por antiguidade, com filtros por status e cliente.
+- [x] Tela de detalhe mostra: mensagens originais, resumo da IA, confiança, campos extraídos, perfil aplicado, prévia da nota, erros.
+- [x] Botão "Aprovar" só habilitado com DPS válida e papel `gestor`.
 
 ### F7 — Emissão
 - [ ] Após aprovação, DPS é assinada e transmitida à Produção Restrita.
@@ -493,7 +496,7 @@ Estado: ✅ implementado · ⏳ planejado (etapa).
 
 ### F10 — Auditoria
 - [ ] Toda transição de estado, chamada ao LLM (sem segredos), aprovação, emissão e envio gera `audit_logs`.
-- [ ] Linha do tempo completa visível no detalhe da solicitação.
+- [x] Linha do tempo completa visível no detalhe da solicitação (eventos existentes até a etapa 5).
 
 ### F11 — Prévia CBS/IBS (Calculadora RTC – Simples Nacional)
 - [ ] Container `rtc-simples` sobe pelo compose a partir do repositório oficial fixado em versão, com healthcheck verde.
@@ -514,7 +517,7 @@ Implementar em etapas pequenas, com testes passando ao fim de cada uma. Não ava
 2. ✅ **Cadastros + painel básico** (concluída em 2026-11-24; arquivada em `openspec/changes/archive/2026-11-24-etapa-2-cadastros-painel`) — login, papéis, CRUD de clientes/contatos/perfis, seed.
 3. ✅ **WhatsApp entrada** (concluída em 2026-11-24; arquivada em `openspec/changes/archive/2026-11-24-etapa-3-whatsapp-entrada`) — webhook, assinatura, dedup, gravação de mensagens, identificação do cliente, enfileiramento. Testar com payloads de exemplo da Meta em fixtures.
 4. ✅ **IA** (concluída em 2026-11-24; arquivada em `openspec/changes/archive/2026-11-24-etapa-4-ia`) — `CredentialStore`, `LLMProvider` com `AnthropicProvider` (structured outputs), tela de configuração da chave do escritório, `llm_calls`, escalonamento Haiku → Sonnet, prompt, schema de saída, casamento com perfis, parser de valor, agrupamento de mensagens, suíte de fixtures da F3.
-5. **Workflow + fila de revisão** — máquina de estados, telas de fila e detalhe, aprovar/rejeitar/cancelar.
+5. ✅ **Workflow + fila de revisão** (implementada em 2026-11-24; mudança `etapa-5-workflow-fila` aguardando arquivamento) — máquina de estados, telas de fila e detalhe, aprovar/rejeitar/cancelar.
 6. **DPS** — builder, XSDs oficiais, validação, edição de rascunho no painel.
 6b. **Prévia RTC Simples** — submodule fixado, script de build da base offline, container `rtc-simples`, `RtcCalculator`, tabela `tax_calculations`, bloco na tela de revisão, testes de regressão.
 7. **Emissão** — reaproveita o `CredentialStore` (criado na etapa 4) para o certificado A1, assinatura, cliente mTLS, tratamento de respostas, idempotência. Testes com respx; teste real manual em Produção Restrita.
@@ -538,18 +541,19 @@ Portão de qualidade local: `scripts/check.sh` (ruff + mypy + pytest). Setup: `R
 - API: `apps/api/main.py` + `routers/health.py`, `session.py`, `clients.py`, `whatsapp.py`; worker RQ em `apps/worker/main.py` e jobs em `apps/worker/jobs.py`.
 - WhatsApp entrada: `modules/whatsapp/` (`signature.py`, `parser.py` puro, `ingestion.py`, `queue.py` com `JobQueue`/`FakeJobQueue`, `dedup.py`); `modules/requests/intake.py` identifica o cliente (telefone do remetente, tolerante ao 9º dígito via `phone_variants`) e cria a `service_request` (`received` ou `needs_human`). A requisição só grava e enfileira; o worker processa. **Não existe cliente de envio do WhatsApp** (um teste garante); fixtures em `tests/fixtures/whatsapp/`. Hoje uma solicitação por mensagem (o agrupamento em sequência entra na etapa 4).
 - IA (etapa 4): `core/ai/provider.py` (`LLMProvider`; `AnthropicProvider` com `messages.parse(output_format=Extraction)`, `effort`, **sem** parâmetros de amostragem; `FakeLLMProvider` nos testes), `core/ai/calls.py` (registra `llm_calls` + auditoria ator `llm`; escalonamento primário → secundário em no máximo 2 chamadas), `core/ai/tools.py` (`ToolRouter`: só as 5 ferramentas permitidas), `modules/requests/analysis.py` (pipeline: tomada atômica, chave/limite, contexto mínimo com CPF/CNPJ mascarados, decisão, rascunho sem XML). Regras determinísticas: `amounts.py` (parser de R$; divergência → `needs_human`), `profiles.py` (perfil só entre os cadastrados do cliente), `decision.py` (tabela de decisão pura), `documents.py` (documento do tomador por código). Agrupamento: mensagens do mesmo cliente dentro de `AI_GROUP_WINDOW_SECONDS` entram na mesma solicitação `received`; a análise roda como job atrasado (RQ com scheduler) após o silêncio.
+- Revisão (etapa 5): `core/workflow/machine.py::transition()` é o único escritor de `service_requests.status` (auditoria `state_transition`, inválidas com `resultado="invalid_transition"`); `modules/review/service.py` (`list_queue`, `get_detail`, `approve`, `reject`, `cancel`, `can_approve`, `suggest_question`, `build_snapshot`/`approval_still_valid`). Aprovar exige DPS presente e sem erros (hoje sempre bloqueado: DPS é a etapa 6); rejeitar exige motivo; cancelar vale para todo estado não final. Os handlers HTTP **retornam** 409 (não levantam) para que a auditoria da recusa seja confirmada. Telas: `apps/panel/queue.py` (`/panel/queue`, `/panel/requests/{id}`).
 - Resultado da análise: `service_requests.intent/extracted/confidence/missing_fields/status/review_notes`; pedido completo → `awaiting_review` + `nfse_drafts` (versão 1, `valor` Decimal, `dps_xml` nulo, `validation_errors=["DPS ainda não gerada"]`); sem valor → `awaiting_info`; fora do escopo, baixa confiança, divergência de valor, serviço sem perfil, IA não configurada, erro/limite da API → `needs_human`. Áudio e mídia seguem `needs_human` (`SpeechToText` só declarado).
 - Convenções do código: e-mails de usuário em minúsculas; CNPJ sem máscara; alíquota de ISS em percentual (0–5, `Decimal`); telefone único por escritório; clientes/perfis são desativados, não apagados.
 - Escritório único: `core/tenancy.py` (`get_office`), `scripts/bootstrap_office.py` (`bootstrap_office`, roda no start do container `api`; variáveis `OFFICE_*`); `/health` informa `office` (`ok`/`not_configured`); o painel mostra o nome do escritório.
 - Dev: `SEED_PASSWORD=... [SEED_CONTACT_PHONE=...] uv run python -m scripts.seed` (só `APP_ENV=dev`) reutiliza o bootstrap e cria operador demo, 5 clientes, contatos e perfis; `SEED_CONTACT_PHONE` vira o contato autorizado do primeiro cliente (teste real via WhatsApp).
 - Testes: `tests/unit` (sem serviços) e `tests/integration` (PostgreSQL/Redis do Compose; `docker compose up -d postgres redis`; fixtures `engine`, `session`, `app_client`).
 - Specs vigentes em `openspec/specs/` (11): `ai-extraction`, `ai-settings`, `app-configuration`, `client-registry`, `credential-store`, `data-persistence`, `health-monitoring`, `inbound-processing`, `office-setup`, `panel-authentication`, `whatsapp-webhook`.
-- Qualidade: `scripts/check.sh` roda ruff, mypy (estrito em `core`, `modules`, `database`) e pytest; 435 testes passando em 2026-11-24 (inclui a suíte F3 de 33 mensagens e workers RQ reais).
+- Qualidade: `scripts/check.sh` roda ruff, mypy (estrito em `core`, `modules`, `database`) e pytest; 544 testes passando em 2026-11-24 (inclui a suíte F3 de 33 mensagens e workers RQ reais).
 - Comandos: `uv sync`, `scripts/check.sh`, `uv run alembic upgrade head`, `docker compose up -d --build`.
 - O que já funciona de ponta a ponta: login do gestor → cadastro de clientes/contatos/perfis → chave da IA do escritório no painel → mensagem assinada no webhook → mensagem gravada sem duplicar → solicitação analisada pela IA → `awaiting_review`/`awaiting_info`/`needs_human` no banco (ainda sem tela de fila). Nada é enviado ao cliente. **Ainda não verificado:** o caminho com a chave real da Anthropic (sem chave de desenvolvimento no ambiente de teste); os testes usam provedor falso e a recusa de chave inválida foi confirmada contra a API real.
 - Todo trabalho novo segue o ciclo OpenSpec acima; ao concluir uma etapa, atualizar esta seção e o status.
 
-**Status:** etapas 1, 2, 3 e 4 concluídas e arquivadas; ajuste de escritório único aplicado (arquivado em `openspec/changes/archive/2026-11-24-mvp-escritorio-unico`) · próxima: etapa 5 (workflow + fila de revisão).
+**Status:** etapas 1 a 4 arquivadas, etapa 5 implementada (aguardando `/opsx:archive etapa-5-workflow-fila`); ajuste de escritório único aplicado (arquivado em `openspec/changes/archive/2026-11-24-mvp-escritorio-unico`) · próxima: etapa 6 (DPS).
 
 ## 15. Convenções
 

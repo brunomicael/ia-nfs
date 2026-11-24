@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}Solicitação{% endblock %}
+{% block content %}
+{% set r = d.request %}
+<p><a href="/panel/queue">← Fila de revisão</a></p>
+{% if notice %}<div class="card" style="border-color:var(--ok)">{{ notice }}</div>{% endif %}
+{% if error %}<div class="errors">{{ error }}</div>{% endif %}
+{% for a in d.alerts %}<div class="errors">{{ a }}</div>{% endfor %}
+
+<div class="card">
+  <h1>{{ d.client.razao_social if d.client else "Remetente desconhecido" }}
+    <span class="tag">{{ r.status | status_label }}</span></h1>
+  <p class="muted">Recebida em {{ r.created_at | localtime }} · intenção: {{ r.intent or "—" }}
+    · confiança: {{ "%.0f%%"|format(r.confidence * 100) if r.confidence is not none else "—" }}</p>
+  {% if r.review_notes %}<p><strong>Resumo / observações:</strong> {{ r.review_notes }}</p>{% endif %}
+</div>
+
+<div class="card">
+  <h2>Mensagens do cliente</h2>
+  {% for m in d.messages %}
+    <p><span class="muted">{{ m.created_at | localtime }} · {{ m.tipo }}</span><br>
+    {{ m.conteudo if m.conteudo else "(sem texto: " ~ m.tipo ~ ")" }}</p>
+  {% else %}<p class="muted">Sem mensagens.</p>{% endfor %}
+</div>
+
+{% if d.suggested_question %}
+<div class="card">
+  <h2>Falta informação</h2>
+  <p>Campos faltantes: <strong>{{ r.missing_fields | join(", ") }}</strong></p>
+  <label for="suggested">Texto sugerido para perguntar ao cliente</label>
+  <textarea id="suggested" rows="3" readonly>{{ d.suggested_question }}</textarea>
+  <p class="muted">Apenas sugestão: nada é enviado automaticamente ao cliente. O envio, sempre pelo gestor, chega em uma etapa posterior.</p>
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>Interpretação da IA</h2>
+  {% if d.extracted %}
+  <table><tbody>
+    <tr><th>Valor extraído</th><td>{{ d.extracted.get("amount") | brl if d.extracted.get("amount") else "—" }}</td></tr>
+    <tr><th>Valores encontrados no texto</th><td>{{ d.extracted.get("parsed_amounts", []) | join(", ") or "—" }}</td></tr>
+    <tr><th>Serviço citado</th><td>{{ d.extracted.get("service_profile_hint") or "—" }}</td></tr>
+    <tr><th>Tomador</th><td>{{ (d.extracted.get("tomador") or {}).get("nome") or "—" }}</td></tr>
+    <tr><th>Competência</th><td>{{ d.extracted.get("competence") or "—" }}</td></tr>
+    <tr><th>Resumo da IA</th><td>{{ d.extracted.get("summary_for_manager") or "—" }}</td></tr>
+  </tbody></table>
+  {% else %}<p class="muted">Sem análise da IA para esta solicitação.</p>{% endif %}
+  {% if d.profile %}
+  <h3>Perfil de nota aplicado</h3>
+  <p><strong>{{ d.profile.nome }}</strong> · código de serviço {{ d.profile.cod_servico_nacional }}
+     · ISS {{ ("%.2f"|format(d.profile.aliquota_iss)).replace(".", ",") }}%<br><span class="muted">{{ d.profile.descricao_padrao }}</span></p>
+  {% endif %}
+</div>
+
+{% if d.draft %}
+<div class="card">
+  <h2>Prévia da nota</h2>
+  <table><tbody>
+    <tr><th>Valor</th><td>{{ d.draft.valor | brl }}</td></tr>
+    <tr><th>Descrição</th><td>{{ d.draft.descricao }}</td></tr>
+    <tr><th>Tomador</th><td>{{ (d.draft.tomador or {}).get("nome") or "—" }} {{ (d.draft.tomador or {}).get("documento") or "" }}</td></tr>
+    <tr><th>Competência</th><td>{{ d.draft.competencia.strftime("%m/%Y") if d.draft.competencia else "—" }}</td></tr>
+    <tr><th>DPS</th><td>{{ "gerada" if d.draft.dps_xml else "ainda não gerada" }}</td></tr>
+  </tbody></table>
+  {% if d.draft.validation_errors %}<div class="errors">{% for e in d.draft.validation_errors %}{{ e }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div>{% endif %}
+</div>
+{% endif %}
+
+{% if user.papel == "gestor" and (d.can_reject or d.can_cancel or r.status == "awaiting_review") %}
+<div class="card">
+  <h2>Ações</h2>
+  {% if r.status == "awaiting_review" %}
+  <form method="post" action="/panel/requests/{{ r.id }}/approve" style="display:inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" {% if not d.approve.allowed %}disabled{% endif %}>Aprovar emissão</button>
+  </form>
+  {% if not d.approve.allowed %}<span class="muted"> {{ d.approve.reason }}</span>{% endif %}
+  {% endif %}
+  {% if d.can_reject %}
+  <form method="post" action="/panel/requests/{{ r.id }}/reject">
+    <label for="reject_reason">Rejeitar (motivo obrigatório)</label>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <textarea id="reject_reason" name="reason" rows="2">{{ reason }}</textarea>
+    <p><button class="secondary" type="submit">Rejeitar</button></p>
+  </form>
+  {% endif %}
+  {% if d.can_cancel %}
+  <form method="post" action="/panel/requests/{{ r.id }}/cancel" onsubmit="return confirm('Cancelar esta solicitação?')">
+    <label for="cancel_reason">Cancelar (motivo opcional)</label>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input id="cancel_reason" name="reason" value="">
+    <p><button class="secondary" type="submit">Cancelar solicitação</button></p>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>Linha do tempo</h2>
+  <table><thead><tr><th>Quando</th><th>Quem</th><th>O quê</th></tr></thead><tbody>
+  {% for t in d.timeline %}
+    <tr><td>{{ t.at | localtime }}</td><td>{{ t.actor }}</td>
+      <td {% if not t.ok %}class="error"{% endif %}>{{ t.text }}</td></tr>
+  {% else %}<tr><td colspan="3" class="muted">Sem eventos.</td></tr>{% endfor %}
+  </tbody></table>
+</div>
+{% endblock %}

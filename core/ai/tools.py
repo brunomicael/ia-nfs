@@ -13,6 +13,8 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from core.workflow.machine import transition
+from core.workflow.states import NEEDS_HUMAN
 from database.models import Client, InvoiceProfile, NfseDraft, ServiceRequest
 from modules.requests.profiles import ProfileRef
 
@@ -107,6 +109,5 @@ class ToolRouter:
     def _flag_for_manager(self, request_id: uuid.UUID, reason: str) -> None:
         request = self._session.get(ServiceRequest, request_id)
         if request is not None and request.tenant_id == self._tenant_id:
-            request.status = "needs_human"
             request.review_notes = reason
-            self._session.flush()
+            transition(self._session, request, NEEDS_HUMAN, actor="system", reason=reason)

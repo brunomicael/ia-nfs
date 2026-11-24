@@ -12,6 +12,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from core.audit import record
+from core.workflow.states import NEEDS_HUMAN, RECEIVED
 from database.models import Client, ClientContact, Conversation, Message, ServiceRequest
 from modules.clients.phone import phone_variants
 from modules.whatsapp.ingestion import has_request, mask_phone
@@ -20,8 +21,6 @@ from modules.whatsapp.parser import to_e164
 logger = logging.getLogger(__name__)
 
 MEDIA_TYPES = {"image", "document", "audio", "video", "sticker"}
-NEEDS_HUMAN = "needs_human"
-RECEIVED = "received"
 
 
 def _decide(

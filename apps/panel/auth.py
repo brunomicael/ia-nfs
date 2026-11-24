@@ -16,6 +16,7 @@ from core.security.passwords import verify_password
 from database.models import Tenant, User
 from database.session import get_session
 from modules.ai_settings.service import alerts
+from modules.review.service import pending_count
 
 router = APIRouter(prefix="/panel")
 GENERIC_LOGIN_ERROR = "E-mail ou senha incorretos."
@@ -62,4 +63,5 @@ def home(
 ) -> Response:
     # AI alerts are for the manager (the one who can fix them).
     ai_alerts = alerts(session, user.tenant_id) if user.papel == "gestor" else []
-    return render(request, "home.html", user=user, alerts=ai_alerts)
+    pending = pending_count(session, user)
+    return render(request, "home.html", user=user, alerts=ai_alerts, pending=pending)

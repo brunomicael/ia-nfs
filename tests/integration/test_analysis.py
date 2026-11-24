@@ -326,3 +326,33 @@ def test_audit_never_contains_the_key_or_the_raw_text(env: Env) -> None:
     assert "sk-ant" not in blob and CPF not in blob and "nota de pintura" not in blob
     msgs = env.session.scalars(select(Message)).all()
     assert msgs  # raw text stays only in messages, which the AI audit does not copy
+
+
+def test_every_status_change_goes_through_the_state_machine_and_is_audited(env: Env) -> None:
+    req = env.message("nota de pintura de R$ 1.500,00")
+    env.analyze(req, FakeLLMProvider([ok_call(extraction())]))
+    logs = env.session.scalars(
+        select(AuditLog).where(
+            AuditLog.acao == "state_transition", AuditLog.entidade_id == str(req.id)
+        )
+    )
+    steps = sorted((d.detalhes["from"], d.detalhes["to"], d.actor) for d in logs)  # type: ignore[index]
+    assert steps == [
+        ("processing", "awaiting_review", "system"),
+        ("received", "processing", "system"),
+    ]
+
+
+def test_flagging_for_the_manager_is_an_audited_transition(env: Env) -> None:
+    env.settings_row.llm_api_key_ref = None
+    req = env.message("nota de pintura de R$ 1.500,00")
+    env.analyze(req, Exploding())
+    steps = sorted(
+        (d.detalhes["from"], d.detalhes["to"])  # type: ignore[index]
+        for d in env.session.scalars(
+            select(AuditLog).where(
+                AuditLog.acao == "state_transition", AuditLog.entidade_id == str(req.id)
+            )
+        )
+    )
+    assert steps == [("processing", "needs_human"), ("received", "processing")]
