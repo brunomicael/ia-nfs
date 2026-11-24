@@ -483,7 +483,7 @@ Implementar em etapas pequenas, com testes passando ao fim de cada uma. Não ava
 
 1. ✅ **Fundação** (concluída em 2026-11-24; arquivada em `openspec/changes/archive/2026-11-24-etapa-1-fundacao`, specs em `openspec/specs/`) — `pyproject.toml`, Docker Compose (api, worker, postgres, redis), config via `.env`, Alembic, modelos da seção 7, `/health`, ruff + mypy + pytest no CI local.
 2. ✅ **Cadastros + painel básico** (concluída em 2026-11-24; arquivada em `openspec/changes/archive/2026-11-24-etapa-2-cadastros-painel`) — login, papéis, CRUD de clientes/contatos/perfis, seed.
-3. ✅ **WhatsApp entrada** (concluída em 2026-11-24) — webhook, assinatura, dedup, gravação de mensagens, identificação do cliente, enfileiramento. Testar com payloads de exemplo da Meta em fixtures.
+3. ✅ **WhatsApp entrada** (concluída em 2026-11-24; arquivada em `openspec/changes/archive/2026-11-24-etapa-3-whatsapp-entrada`) — webhook, assinatura, dedup, gravação de mensagens, identificação do cliente, enfileiramento. Testar com payloads de exemplo da Meta em fixtures.
 4. **IA** — `LLMProvider` com `AnthropicProvider` (structured outputs), tela de configuração da chave do escritório, `llm_calls`, escalonamento Haiku → Sonnet, prompt, schema de saída, casamento com perfis, parser de valor, agrupamento de mensagens, suíte de fixtures da F3.
 5. **Workflow + fila de revisão** — máquina de estados, telas de fila e detalhe, aprovar/rejeitar/cancelar.
 6. **DPS** — builder, XSDs oficiais, validação, edição de rascunho no painel.
