@@ -54,7 +54,7 @@ Estas regras valem para todo o código. Se uma tarefa parecer exigir quebrá-las
 | F4 | Cadastro de clientes e modelos fiscais (painel) | ✅ etapa 2 |
 | F5 | Preparação e validação da DPS (XML + XSD) | ✅ etapa 6 (DPS 1.01 não assinada, validada offline contra os XSDs oficiais) |
 | F6 | Fila de revisão do gestor (painel) — editar, aprovar, rejeitar | ✅ etapas 5 e 6 (fila, detalhe, editar rascunho com versões, aprovar/rejeitar/cancelar) |
-| F7 | Emissão da NFS-e em Produção Restrita após aprovação | — etapa 7 |
+| F7 | Emissão da NFS-e em Produção Restrita após aprovação | ✅ etapa 7 (formato JSON da API e suposições fiscais ainda a confirmar com `tests/manual/emit_restrita.py`) |
 | F8 | Geração do DANFSe (PDF) via gerador oficial | — etapa 8 |
 | F9 | Envio ao cliente pelo WhatsApp **somente** por ação do gestor | — etapa 9 |
 | F10 | Auditoria e histórico por solicitação | 🟡 parcial (cadastros, login, recebimento, IA, toda transição de estado e aprovações auditados, com linha do tempo no detalhe; emissão e envio nas etapas 7 e 9) |
@@ -174,11 +174,11 @@ ia-nfs/
 │   ├── requests/            ✅ intake (identificação, criação e agrupamento), analysis (pipeline da IA), amounts, documents, profiles, decision
 │   ├── ai_settings/         ✅ service (chave/modelos/limites/alertas), usage (consumo mensal)
 │   ├── review/              ✅ service (fila, detalhe, linha do tempo, aprovar/rejeitar/cancelar, snapshot de aprovação)
-│   ├── nfse/                ✅ etapa 6: dps_input, checks, fiscal_mapping, dps_builder, numbering, xsd_validator, messages, drafts; ⏳ assinatura e cliente da API (etapa 7)
+│   ├── nfse/                ✅ etapa 6: dps_input, checks, fiscal_mapping, dps_builder, numbering, xsd_validator, messages, drafts; etapa 7: certificates, signer, client/http_client (mTLS), response_handler, emission
 │   ├── danfse/              ⏳ etapa 8
 │   ├── rtc/                 ⏳ etapa 6b
 │   ├── delivery/            ⏳ etapa 9: send_to_client() — único ponto de envio ao cliente
-│   └── documents/           ⏳ DocumentStorage
+│   └── documents/           ✅ etapa 7: DocumentStorage (arquivos + SHA-256), save_document
 ├── database/
 │   ├── base.py, session.py  ✅
 │   ├── models/tables.py     ✅ 17 tabelas
@@ -338,6 +338,7 @@ Recomendação do sistema: cada escritório (tenant) usa **a sua própria chave 
 - Numeração da DPS (série/número) controlada pelo sistema por cliente, com lock para evitar duplicidade.
 - Rejeição da API: gravar códigos/mensagens, status `emission_error`, voltar para a fila do gestor com o erro legível.
 - Idempotência: nunca reenviar uma DPS sem antes consultar se já foi autorizada.
+- **Implementado (etapa 7):** `modules/nfse/emission.py::emit_nfse` (job do worker, único chamador de `submit`, garantido por teste) exige `approved_emission` + aprovação `approve_emission` não usada e ainda válida; sem `NFSE_BASE_URL` ou certificado utilizável → `blocked_credentialing`; consulta `HEAD/GET /dps/{id}` antes de enviar; assina (`signer.py`, XMLDSig enveloped RSA-SHA256, referência `#Id`) só o XML cujo hash é o aprovado; autorizada → `issued` + `documents` (`dps_xml`, `nfse_xml`) + chave; rejeitada → `emission_error` + `nfse_emissions.erros`; indisponível → mantém o estado e o RQ repete (30 s/2 min/5 min). Certificado A1: `CERTS_DIR/<ref>.pfx` + senha em `<ref>.pass` ou `NFSE_CERT_PASSWORD_<REF>`, cadastrado por `scripts/register_certificate.py`; mTLS com o PEM em `memfd`. `NFSE_BASE_URL` recusa hosts `*.nfse.gov.br` sem `producaorestrita`. **O JSON da API (`dpsXmlGZipB64`, `chaveAcesso`, `nfseXmlGZipB64`, `erro/erros`) não foi verificado** (hosts bloqueiam acesso automatizado): leitor tolerante em `response_handler.py`, confirmar no teste manual.
 - **Implementado (etapa 6):** `modules/nfse` monta a DPS (leiaute **1.01**, sem assinatura, `tpAmb=2`, sem grupo IBS/CBS) só a partir de cliente + perfil + rascunho (`DpsInput`; nada da IA). `Id` de 45 caracteres = `DPS`+município+tipo de inscrição+CNPJ+série(5)+número(15); a numeração é por cliente e série, com trava (`dps_sequences`), e fica estável nas edições do mesmo pedido. Validação offline com `lxml` contra `resources/nfse/xsd/1.01/` (cópia sem alteração do pacote `nfse-esquemas_xsd-v1-01-20260209.zip`); **um único padrão do XSD oficial (`TSSerieDPS`, que usa `^`/`$` literais) é corrigido em memória**, e o carregamento falha se o texto original mudar. Erros em português por campo (`messages.py`). O mapeamento fiscal (`fiscal_mapping.py`: `opSimpNac`, `regApTribSN`, `tpRetISSQN`, `pAliq` omitida para optantes do Simples) são **suposições sobre regras que só a API Sefin aplica**: confirmar no teste manual em Produção Restrita da etapa 7; uma rejeição ajusta só esse módulo.
 
 ### 9.3. Calculadora RTC – Simples Nacional (Receita Federal) — prévia informativa
@@ -433,12 +434,13 @@ Estado: ✅ implementado · ⏳ planejado (etapa).
 | ✅ | GET | `/panel/requests/{id}` | gestor/operador | Detalhe: mensagens, extração da IA, rascunho, DPS (XML), erros de validação, versões, linha do tempo |
 | ✅ | PATCH | `/requests/{id}/draft` | gestor/operador | Editar rascunho (nova versão; regenera e revalida a DPS) |
 | ✅ | POST | `/panel/requests/{id}/draft` | gestor/operador | Formulário de edição do rascunho (aceita `1.500,00`) |
-| ✅ | POST | `/requests/{id}/approve` | gestor | Aprovar emissão (exige DPS válida; só registra a aprovação, a emissão é a etapa 7) |
+| ✅ | POST | `/requests/{id}/approve` | gestor | Aprovar emissão (exige DPS válida; registra a aprovação e enfileira o job `emit_nfse`; não transmite na requisição) |
+| ✅ | POST | `/requests/{id}/retry-emission` | gestor | Nova tentativa de emissão (`approved_emission` ou `blocked_credentialing`) |
 | ✅ | POST | `/requests/{id}/reject` | gestor | Rejeitar com motivo |
 | ⏳ 9 | POST | `/requests/{id}/send` | gestor | Enviar ao cliente (texto editável + anexos) |
 | ✅ | POST | `/requests/{id}/cancel` | gestor | Cancelar solicitação |
 | ✅ | POST | `/panel/requests/{id}/approve\|reject\|cancel` | gestor | Ações pelo painel (formulários com CSRF) |
-| ⏳ 8 | GET | `/documents/{id}` | gestor/operador | Download de XML/PDF |
+| ✅ | GET | `/documents/{id}` | gestor/operador | Download de XML/PDF (404 entre escritórios; confere o SHA-256) |
 | ✅ | GET/PUT | `/settings/ai` | gestor | Configurar chave da Claude API, modelos, limite mensal (PUT testa a chave antes de salvar) |
 | ✅ | GET | `/settings/ai/usage` | gestor | Consumo de tokens do mês por modelo |
 | ✅ | GET/POST | `/panel/settings/ai` | gestor | Tela Configurações → Inteligência artificial |
@@ -484,10 +486,10 @@ Estado: ✅ implementado · ⏳ planejado (etapa).
 - [x] Botão "Aprovar" só habilitado com DPS válida e papel `gestor`.
 
 ### F7 — Emissão
-- [ ] Após aprovação, DPS é assinada e transmitida à Produção Restrita.
-- [ ] Nota autorizada: XML salvo, chave de acesso registrada, status `issued`.
-- [ ] Rejeição: erro gravado e solicitação volta para a fila.
-- [ ] Falha de rede: retentativa com backoff e consulta prévia para evitar duplicidade.
+- [x] Após aprovação, DPS é assinada e transmitida à Produção Restrita. _(testado com cliente falso, `respx` e servidor mTLS local; falta o teste real: `tests/manual/emit_restrita.py`)_
+- [x] Nota autorizada: XML salvo, chave de acesso registrada, status `issued`.
+- [x] Rejeição: erro gravado e solicitação volta para a fila (`emission_error`).
+- [x] Falha de rede: retentativa com backoff e consulta prévia para evitar duplicidade.
 
 ### F8 — DANFSe
 - [ ] PDF gerado pelo container oficial a partir do XML autorizado e salvo com hash.
@@ -553,12 +555,12 @@ Portão de qualidade local: `scripts/check.sh` (ruff + mypy + pytest). Setup: `R
 - Dev: `SEED_PASSWORD=... [SEED_CONTACT_PHONE=...] uv run python -m scripts.seed` (só `APP_ENV=dev`) reutiliza o bootstrap e cria operador demo, 5 clientes, contatos e perfis; `SEED_CONTACT_PHONE` vira o contato autorizado do primeiro cliente (teste real via WhatsApp).
 - Testes: `tests/unit` (sem serviços) e `tests/integration` (PostgreSQL/Redis do Compose; `docker compose up -d postgres redis`; fixtures `engine`, `session`, `app_client`).
 - Specs vigentes em `openspec/specs/` (16): `ai-extraction`, `ai-settings`, `app-configuration`, `client-registry`, `credential-store`, `data-persistence`, `dps-generation`, `dps-validation`, `draft-editing`, `health-monitoring`, `inbound-processing`, `office-setup`, `panel-authentication`, `request-workflow`, `review-queue`, `whatsapp-webhook`.
-- Qualidade: `scripts/check.sh` roda ruff, mypy (estrito em `core`, `modules`, `database`) e pytest; 725 testes passando em 2026-11-24 (inclui a suíte F3 de 33 mensagens e workers RQ reais).
+- Qualidade: `scripts/check.sh` roda ruff, mypy (estrito em `core`, `modules`, `database`) e pytest; 854 testes passando em 2026-11-24 (inclui a suíte F3 de 33 mensagens e workers RQ reais).
 - Comandos: `uv sync`, `scripts/check.sh`, `uv run alembic upgrade head`, `docker compose up -d --build`.
 - O que já funciona de ponta a ponta: login do gestor → cadastro de clientes/contatos/perfis → chave da IA do escritório no painel → mensagem assinada no webhook → mensagem gravada sem duplicar → solicitação analisada pela IA → `awaiting_review`/`awaiting_info`/`needs_human` no banco (ainda sem tela de fila). Nada é enviado ao cliente. **Ainda não verificado:** o caminho com a chave real da Anthropic (sem chave de desenvolvimento no ambiente de teste); os testes usam provedor falso e a recusa de chave inválida foi confirmada contra a API real.
 - Todo trabalho novo segue o ciclo OpenSpec acima; ao concluir uma etapa, atualizar esta seção e o status.
 
-**Status:** etapas 1 a 6 concluídas e arquivadas; ajuste de escritório único aplicado (arquivado em `openspec/changes/archive/2026-11-24-mvp-escritorio-unico`) · próxima: etapa 6b (prévia CBS/IBS) ou 7 (emissão).
+**Status:** etapas 1 a 7 implementadas (a 7 aguarda arquivamento e o teste real em Produção Restrita); ajuste de escritório único aplicado (arquivado em `openspec/changes/archive/2026-11-24-mvp-escritorio-unico`) · próxima: etapa 6b (prévia CBS/IBS) ou 8 (DANFSe).
 
 ## 15. Convenções
 

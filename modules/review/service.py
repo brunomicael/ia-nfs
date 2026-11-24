@@ -19,6 +19,7 @@ from core.workflow.states import (
     APPROVED_EMISSION,
     AWAITING_INFO,
     AWAITING_REVIEW,
+    BLOCKED_CREDENTIALING,
     CANCELLED,
     EDITABLE_DRAFT_STATES,
     FINAL,
@@ -29,13 +30,16 @@ from database.models import (
     Approval,
     AuditLog,
     Client,
+    Document,
     InvoiceProfile,
     LlmCall,
     Message,
     NfseDraft,
+    NfseEmission,
     ServiceRequest,
     User,
 )
+from modules.whatsapp.queue import EnqueueError, JobQueue
 
 ALL_STATUSES = "all"
 
@@ -192,6 +196,9 @@ class RequestDetail:
     editable: bool = False
     profiles: list[InvoiceProfile] = field(default_factory=list)
     extracted: dict[str, Any] = field(default_factory=dict)
+    emission: NfseEmission | None = None
+    documents: list[Document] = field(default_factory=list)
+    can_retry_emission: bool = False
 
 
 def get_request(session: Session, user: User, request_id: uuid.UUID) -> ServiceRequest:
@@ -251,6 +258,25 @@ def _describe(entry: AuditLog) -> tuple[str, bool]:
             return f"Encaminhada ao gestor: {d.get('motivo')}", ok
         case "approval_recorded":
             return f"Registro de {d.get('acao')}", ok
+        case "nfse_emission_started":
+            return f"Emissão iniciada (tentativa {d.get('tentativa')})", ok
+        case "nfse_emission_authorized":
+            return "NFS-e autorizada", ok
+        case "nfse_emission_rejected":
+            return (
+                f"NFS-e rejeitada pela API ({', '.join(map(str, d.get('codigos') or []))})",
+                False,
+            )
+        case "nfse_emission_blocked":
+            return f"Emissão bloqueada: {d.get('motivo')}", False
+        case "nfse_emission_unavailable":
+            return f"API indisponível: {d.get('motivo')}; nova tentativa automática", False
+        case "nfse_emission_error":
+            return f"Erro na emissão: {d.get('motivo')}", False
+        case "emission_retry_requested":
+            return "Nova tentativa de emissão pedida", entry.resultado != "refused"
+        case "emission_enqueue_failed":
+            return "Fila indisponível: a emissão não foi enfileirada", False
         case _:
             return entry.acao, ok
 
@@ -319,6 +345,18 @@ def get_detail(session: Session, user: User, request_id: uuid.UUID) -> RequestDe
         if request.client_id
         else []
     )
+    emission = session.scalar(
+        select(NfseEmission)
+        .where(NfseEmission.request_id == request.id, NfseEmission.tenant_id == request.tenant_id)
+        .order_by(NfseEmission.created_at.desc())
+    )
+    documents = list(
+        session.scalars(
+            select(Document)
+            .where(Document.request_id == request.id, Document.tenant_id == request.tenant_id)
+            .order_by(Document.created_at)
+        )
+    )
     return RequestDetail(
         request=request,
         client=client,
@@ -337,6 +375,9 @@ def get_detail(session: Session, user: User, request_id: uuid.UUID) -> RequestDe
         versions=versions,
         editable=request.status in EDITABLE_DRAFT_STATES,
         profiles=profiles,
+        emission=emission,
+        documents=documents,
+        can_retry_emission=request.status in (APPROVED_EMISSION, BLOCKED_CREDENTIALING),
     )
 
 
@@ -367,6 +408,52 @@ def approve(session: Session, user: User, request_id: uuid.UUID) -> Approval:
     session.flush()
     _audit_approval(session, user, request, approval)
     return approval
+
+
+class RetryNotAllowedError(Exception):
+    pass
+
+
+def retry_emission(session: Session, user: User, request_id: uuid.UUID) -> ServiceRequest:
+    """Ask for a new emission attempt (``approved_emission`` or ``blocked_credentialing``)."""
+    request = get_request(session, user, request_id)
+    if request.status not in (APPROVED_EMISSION, BLOCKED_CREDENTIALING):
+        record(session, tenant_id=request.tenant_id, actor=str(user.id),
+               acao="emission_retry_requested", entidade="service_requests",
+               entidade_id=request.id, detalhes={"status": request.status},
+               resultado="refused")  # fmt: skip
+        raise RetryNotAllowedError(
+            "A emissão só pode ser repetida para solicitações aprovadas "
+            "ou com credenciamento pendente"
+        )
+    if request.status == BLOCKED_CREDENTIALING:
+        transition(session, request, APPROVED_EMISSION, actor=str(user.id),
+                   reason="Nova tentativa de emissão")  # fmt: skip
+    record(session, tenant_id=request.tenant_id, actor=str(user.id),
+           acao="emission_retry_requested", entidade="service_requests",
+           entidade_id=request.id, detalhes={"status": request.status})  # fmt: skip
+    return request
+
+
+def start_emission(session: Session, queue: JobQueue, request_id: uuid.UUID) -> bool:
+    """Commit what was decided, then queue the emission (never transmits in the request).
+
+    A broken queue does not undo the approval: it is audited and the manager retries.
+    """
+    request = session.get(ServiceRequest, request_id)
+    if request is None:
+        return False
+    tenant_id = request.tenant_id
+    session.commit()
+    try:
+        queue.enqueue_emission(request_id)
+    except EnqueueError:
+        record(session, tenant_id=tenant_id, actor="system", acao="emission_enqueue_failed",
+               entidade="service_requests", entidade_id=request_id,
+               detalhes={}, resultado="error")  # fmt: skip
+        session.commit()
+        return False
+    return True
 
 
 def reject(session: Session, user: User, request_id: uuid.UUID, reason: str | None) -> Approval:

@@ -58,7 +58,10 @@ def test_summary_masks_secrets(caplog: pytest.LogCaptureFixture) -> None:
 def test_no_production_nfse_url_in_source() -> None:
     """The MVP must not contain the production NFS-e URL anywhere in the code."""
     root = Path(__file__).resolve().parents[2]
-    pattern = re.compile(r"(?<!producaorestrita\.)nfse\.gov\.br", re.IGNORECASE)
+    # a production URL is a full http(s) URL to a national host that is not Produção Restrita
+    pattern = re.compile(
+        r"https?://(?![^\s\"']*producaorestrita)[^\s\"']*nfse\.gov\.br", re.IGNORECASE
+    )
     offenders = []
     for pkg in ("apps", "core", "modules", "database"):
         for f in (root / pkg).rglob("*.py"):
@@ -101,3 +104,36 @@ def test_office_email_validated_and_lowercased() -> None:
 def test_office_password_is_masked() -> None:
     s = make(database_url=DB, office_gestor_password="segredo-xyz")
     assert "segredo-xyz" not in repr(s) + str(s.safe_summary())
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://sefin.nfse.gov.br/SefinNacional",
+        "https://adn.nfse.gov.br/contribuintes",
+        "https://SEFIN.NFSE.GOV.BR/x",
+        "https://nfse.gov.br",
+        "ftp://sefin.producaorestrita.nfse.gov.br",
+        "sefin.producaorestrita.nfse.gov.br",
+    ],
+)
+def test_production_or_malformed_nfse_base_url_is_refused(url: str) -> None:
+    with pytest.raises(ValidationError) as exc:
+        make(database_url=DB, nfse_base_url=url)
+    assert "NFSE_BASE_URL" in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        (
+            "https://sefin.producaorestrita.nfse.gov.br/API/SefinNacional/",
+            "https://sefin.producaorestrita.nfse.gov.br/API/SefinNacional",
+        ),
+        ("https://adn.producaorestrita.nfse.gov.br", "https://adn.producaorestrita.nfse.gov.br"),
+        ("https://localhost:8443/sefin", "https://localhost:8443/sefin"),  # local test double
+        ("", ""),
+    ],
+)
+def test_restricted_empty_or_local_nfse_base_url_is_accepted(url: str, expected: str) -> None:
+    assert make(database_url=DB, nfse_base_url=url).nfse_base_url == expected

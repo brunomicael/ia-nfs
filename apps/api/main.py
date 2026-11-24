@@ -9,7 +9,15 @@ from starlette.middleware.sessions import SessionMiddleware
 from starlette.responses import Response
 from starlette.types import ASGIApp
 
-from apps.api.routers import clients, health, requests, session, settings_ai, whatsapp
+from apps.api.routers import (
+    clients,
+    documents,
+    health,
+    requests,
+    session,
+    settings_ai,
+    whatsapp,
+)
 from apps.panel import auth as panel_auth
 from apps.panel import clients as panel_clients
 from apps.panel import queue as panel_queue
@@ -79,6 +87,7 @@ app.include_router(session.router)
 app.include_router(clients.router)
 app.include_router(settings_ai.router)
 app.include_router(requests.router)
+app.include_router(documents.router)
 app.include_router(whatsapp.router)
 app.include_router(panel_auth.router)
 app.include_router(panel_clients.router)

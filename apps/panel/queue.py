@@ -8,6 +8,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 from starlette.responses import Response
 
+from apps.api.routers.whatsapp import get_job_queue
 from apps.panel.common import STATUS_LABELS, render
 from core.config import Settings, get_settings
 from core.security.deps import current_user, require_gestor, verify_csrf
@@ -18,15 +19,21 @@ from modules.clients import service as clients
 from modules.nfse.drafts import DraftEditError, DraftNotEditableError, edit_draft
 from modules.requests.amounts import parse_money_input
 from modules.review import service
+from modules.whatsapp.queue import JobQueue
 
 router = APIRouter(prefix="/panel", dependencies=[Depends(current_user), Depends(verify_csrf)])
 Db = Annotated[Session, Depends(get_session)]
 AnyUser = Annotated[User, Depends(current_user)]
 Gestor = Annotated[User, Depends(require_gestor)]
+Queue = Annotated[JobQueue, Depends(get_job_queue)]
 
 NOTICES = {
     "draft": "Rascunho atualizado e DPS regenerada.",
-    "approved": "Emissão aprovada. A transmissão da nota acontece em etapa posterior.",
+    "approved": "Emissão aprovada e enviada para processamento.",
+    "approved_noqueue": (
+        "Emissão aprovada, mas a fila está indisponível. Use «Tentar emitir novamente»."
+    ),
+    "retry": "Nova tentativa de emissão enviada para processamento.",
     "rejected": "Solicitação rejeitada.",
     "cancelled": "Solicitação cancelada.",
 }
@@ -103,12 +110,29 @@ def detail(
 
 
 @router.post("/requests/{request_id}/approve")
-def approve(request: Request, request_id: uuid.UUID, db: Db, user: Gestor) -> Response:
+def approve(
+    request: Request, request_id: uuid.UUID, db: Db, user: Gestor, queue: Queue
+) -> Response:
     try:
         service.approve(db, user, request_id)
     except (service.ApprovalBlockedError, InvalidTransitionError) as exc:
         return _detail_page(request, db, user, request_id, status_code=409, error=str(exc))
-    return RedirectResponse(f"/panel/requests/{request_id}?done=approved", status_code=303)
+    queued = service.start_emission(db, queue, request_id)
+    done = "approved" if queued else "approved_noqueue"
+    return RedirectResponse(f"/panel/requests/{request_id}?done={done}", status_code=303)
+
+
+@router.post("/requests/{request_id}/retry-emission")
+def retry_emission(
+    request: Request, request_id: uuid.UUID, db: Db, user: Gestor, queue: Queue
+) -> Response:
+    try:
+        service.retry_emission(db, user, request_id)
+    except (service.RetryNotAllowedError, InvalidTransitionError) as exc:
+        return _detail_page(request, db, user, request_id, status_code=409, error=str(exc))
+    queued = service.start_emission(db, queue, request_id)
+    done = "retry" if queued else "approved_noqueue"
+    return RedirectResponse(f"/panel/requests/{request_id}?done={done}", status_code=303)
 
 
 @router.post("/requests/{request_id}/reject")

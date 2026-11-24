@@ -80,6 +80,33 @@ não duplica nada.
 - Atenção: regras fiscais aplicadas só pela API Sefin (ex.: omitir a alíquota de ISS para optantes do Simples)
   estão em `modules/nfse/fiscal_mapping.py` como suposições a confirmar no teste real da etapa 7.
 
+## Emissão da NFS-e em Produção Restrita (etapa 7)
+
+- **Só depois da aprovação do gestor.** Aprovar (painel ou `POST /requests/{id}/approve`) registra a
+  aprovação e **enfileira** o job `emit_nfse`; a requisição nunca transmite. O job assina exatamente o XML
+  aprovado (o hash precisa bater com o `payload_snapshot`), envia por mTLS e trata o resultado:
+  autorizada → XML da DPS assinada e da NFS-e guardados (`documents`, com SHA-256), chave de acesso
+  registrada e status `issued`; rejeitada → códigos e descrições legíveis no detalhe e status
+  `emission_error` (a aprovação é consumida: corrija o rascunho e aprove de novo); sem certificado, URL ou
+  com 401/403 → `blocked_credentialing` com o motivo.
+- **Sem duplicidade.** Antes de cada envio o job consulta se a DPS já virou NFS-e (`HEAD/GET /dps/{id}`).
+  Falhas de comunicação mantêm `approved_emission`; o RQ repete o job com recuo (30 s, 2 min, 5 min) e o
+  botão **Tentar emitir novamente** (`POST /requests/{id}/retry-emission`, só gestor) refaz o pedido.
+- **Certificado A1.** Coloque `<ref>.pfx` em `CERTS_DIR` (somente leitura; o Compose monta
+  `./secrets/certs`, ou `CERTS_HOST_DIR`) e a senha em `<ref>.pass` ou na variável
+  `NFSE_CERT_PASSWORD_<REF>`. Cadastre com
+  `uv run python -m scripts.register_certificate --client-cnpj <cnpj> --ref <ref> [--procurador]`
+  (o banco guarda só referência e validade; `--procurador` quando o certificado é do escritório).
+  O certificado é carregado em memória (`memfd`) apenas durante a chamada.
+- **Ambiente.** `NFSE_BASE_URL` vazio bloqueia a emissão; hosts `*.nfse.gov.br` sem `producaorestrita`
+  são recusados na inicialização. Produção Restrita: `https://sefin.producaorestrita.nfse.gov.br/API/SefinNacional`.
+- **Não verificado.** Os hosts da API bloqueiam acesso automatizado, então o JSON exato (`dpsXmlGZipB64`,
+  `chaveAcesso`, `nfseXmlGZipB64`, `erro/erros`) é uma suposição tratada por um leitor tolerante
+  (`modules/nfse/response_handler.py`). Confirme com `tests/manual/emit_restrita.py`
+  (`RUN_NFSE_RESTRICTED=1`, certificado real) junto com as suposições fiscais de `fiscal_mapping.py`.
+- Download dos XMLs: `GET /documents/{id}` (gestor e operador do mesmo escritório). DANFSe e envio ao
+  cliente ficam para as etapas 8 e 9.
+
 ## Fila de revisão e workflow (etapa 5)
 
 - **Fila:** `/panel/queue` (gestor e operador) lista as solicitações da mais antiga para a mais recente, com
@@ -145,6 +172,7 @@ Veja `.env.example`. Pontos importantes:
 
 - `DATABASE_URL` é obrigatória; a aplicação não inicia sem ela.
 - `SESSION_SECRET` assina o cookie de sessão; obrigatório fora de `APP_ENV=dev` (em dev é gerado a cada início).
+- `NFSE_BASE_URL`, `CERTS_DIR` e `STORAGE_DIR` (etapa 7): ver a seção de emissão.
 - `NFSE_AMBIENTE` só aceita `producao_restrita`; qualquer outro valor (inclusive `producao`)
   bloqueia a inicialização.
 - A chave da Claude API é do escritório e é cadastrada no painel (etapa 4), não no `.env`.

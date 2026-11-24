@@ -13,6 +13,8 @@ from sqlalchemy.orm import Session
 if TYPE_CHECKING:
     from fastapi.testclient import TestClient
 
+    from modules.whatsapp.queue import FakeJobQueue
+
 ADMIN_URL = os.environ.get(
     "TEST_ADMIN_DATABASE_URL", "postgresql+psycopg://contabil:contabil@localhost:5432/postgres"
 )
@@ -80,8 +82,21 @@ def app_client(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> Iterator["Tes
                 s.rollback()
                 raise
 
+    from apps.api.routers.whatsapp import get_job_queue
+    from modules.whatsapp.queue import FakeJobQueue
+
+    fake_queue = FakeJobQueue()  # never touch the real Redis queue from API tests
     app.dependency_overrides[get_session] = override
+    app.dependency_overrides[get_job_queue] = lambda: fake_queue
+    app.state.job_queue = fake_queue
     with TestClient(app, follow_redirects=False) as client:
         yield client
     app.dependency_overrides.clear()
     get_settings.cache_clear()
+
+
+@pytest.fixture
+def job_queue(app_client: "TestClient") -> "FakeJobQueue":
+    """The fake queue the API test client enqueues into."""
+    queue: FakeJobQueue = app_client.app.state.job_queue  # type: ignore[attr-defined]
+    return queue

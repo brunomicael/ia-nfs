@@ -99,6 +99,31 @@
 </div>
 {% endif %}
 
+{% if d.emission or r.status in ("approved_emission", "blocked_credentialing", "emission_error", "issued") %}
+<div class="card">
+  <h2>Emissão da NFS-e <span class="muted">· Produção Restrita</span></h2>
+  {% if r.status == "approved_emission" and not d.emission %}<p>Emissão aprovada; aguardando o processamento.</p>{% endif %}
+  {% if d.emission %}
+  <table><tbody>
+    <tr><th>Situação</th><td>{{ {"sending": "Em andamento", "authorized": "Autorizada", "rejected": "Rejeitada", "unavailable": "API indisponível (nova tentativa automática)", "blocked": "Bloqueada"}.get(d.emission.situacao, d.emission.situacao) }}</td></tr>
+    <tr><th>Tentativas</th><td>{{ d.emission.tentativas }}</td></tr>
+    {% if d.emission.chave_acesso %}<tr><th>Chave de acesso</th><td>{{ d.emission.chave_acesso }}</td></tr>{% endif %}
+    {% if d.emission.mensagem and d.emission.situacao != "authorized" %}<tr><th>Mensagem</th><td>{{ d.emission.mensagem }}</td></tr>{% endif %}
+  </tbody></table>
+  {% if d.emission.erros %}<div class="errors"><strong>Erros devolvidos pela API</strong><br>{% for e in d.emission.erros %}{% if e.codigo %}<strong>{{ e.codigo }}</strong>: {% endif %}{{ e.descricao }}{% if e.complemento %} ({{ e.complemento }}){% endif %}{% if not loop.last %}<br>{% endif %}{% endfor %}</div>{% endif %}
+  {% endif %}
+  {% if r.status == "blocked_credentialing" %}<p class="muted">Cadastre o certificado A1 e confira o credenciamento do contribuinte; depois tente novamente.</p>{% endif %}
+  {% if r.status == "emission_error" %}<p class="muted">Corrija o rascunho e aprove de novo; a aprovação anterior já foi consumida.</p>{% endif %}
+  {% if d.documents %}<p>Documentos: {% for doc in d.documents %}{% if doc.tipo in ("dps_xml", "nfse_xml") %}<a href="/documents/{{ doc.id }}">{{ "DPS assinada (XML)" if doc.tipo == "dps_xml" else "NFS-e (XML)" }}</a>{% if not loop.last %} · {% endif %}{% endif %}{% endfor %}</p>{% endif %}
+  {% if user.papel == "gestor" and d.can_retry_emission %}
+  <form method="post" action="/panel/requests/{{ r.id }}/retry-emission">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit">Tentar emitir novamente</button>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
+
 {% if user.papel == "gestor" and (d.can_reject or d.can_cancel or r.status == "awaiting_review") %}
 <div class="card">
   <h2>Ações</h2>

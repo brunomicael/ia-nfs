@@ -6,10 +6,12 @@ from functools import lru_cache
 from typing import Protocol
 
 from redis import Redis
-from rq import Queue
+from rq import Queue, Retry
 
 INBOUND_JOB = "apps.worker.jobs.process_inbound_message"
 ANALYSIS_JOB = "apps.worker.jobs.analyze_request"
+EMISSION_JOB = "apps.worker.jobs.emit_nfse"
+EMISSION_RETRY_INTERVALS = [30, 120, 300]  # seconds; transient failures only
 QUEUE_NAME = "default"
 
 
@@ -21,6 +23,8 @@ class JobQueue(Protocol):
     def enqueue_inbound(self, message_id: uuid.UUID) -> None: ...
 
     def enqueue_analysis(self, request_id: uuid.UUID, delay_seconds: int) -> None: ...
+
+    def enqueue_emission(self, request_id: uuid.UUID) -> None: ...
 
 
 @lru_cache
@@ -49,6 +53,17 @@ class RqJobQueue:
         except Exception as exc:
             raise EnqueueError("could not enqueue analysis job") from exc
 
+    def enqueue_emission(self, request_id: uuid.UUID) -> None:
+        try:
+            self._queue.enqueue(
+                EMISSION_JOB,
+                str(request_id),
+                job_timeout=300,
+                retry=Retry(max=len(EMISSION_RETRY_INTERVALS), interval=EMISSION_RETRY_INTERVALS),
+            )
+        except Exception as exc:
+            raise EnqueueError("could not enqueue emission job") from exc
+
 
 class FakeJobQueue:
     """Records enqueued message ids; set ``fail`` to simulate a broken queue."""
@@ -56,6 +71,7 @@ class FakeJobQueue:
     def __init__(self, fail: bool = False) -> None:
         self.enqueued: list[uuid.UUID] = []
         self.analyses: list[tuple[uuid.UUID, int]] = []
+        self.emissions: list[uuid.UUID] = []
         self.fail = fail
 
     def enqueue_inbound(self, message_id: uuid.UUID) -> None:
@@ -67,3 +83,8 @@ class FakeJobQueue:
         if self.fail:
             raise EnqueueError("queue unavailable")
         self.analyses.append((request_id, delay_seconds))
+
+    def enqueue_emission(self, request_id: uuid.UUID) -> None:
+        if self.fail:
+            raise EnqueueError("queue unavailable")
+        self.emissions.append(request_id)

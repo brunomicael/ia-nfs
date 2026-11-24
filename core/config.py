@@ -65,6 +65,26 @@ class Settings(BaseSettings):
             )
         return value
 
+    @field_validator("nfse_base_url")
+    @classmethod
+    def _base_url_is_restricted(cls, value: str) -> str:
+        """Empty is allowed (emission stays blocked). National production hosts never are."""
+        from urllib.parse import urlparse
+
+        url = value.strip()
+        if not url:
+            return ""
+        parsed = urlparse(url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise ValueError("NFSE_BASE_URL deve ser uma URL http(s) válida")
+        host = parsed.hostname.lower()
+        if host.endswith("nfse.gov.br") and "producaorestrita" not in host:
+            raise ValueError(
+                "NFSE_BASE_URL aponta para um host de produção da NFS-e; "
+                "o MVP só opera em Produção Restrita"
+            )
+        return url.rstrip("/")
+
     @field_validator("nfse_xsd_version", mode="before")
     @classmethod
     def _xsd_version_available(cls, value: object) -> str:

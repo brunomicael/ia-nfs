@@ -219,6 +219,28 @@ class TaxCalculation(StandardColumns, Base):
     alertas: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
 
 
+class NfseEmission(StandardColumns, Base):
+    """One emission attempt (resumed across retries) of a draft version."""
+
+    __tablename__ = "nfse_emissions"
+    __table_args__ = (
+        check_in(
+            "situacao",
+            ("sending", "authorized", "rejected", "unavailable", "blocked"),
+            "ck_nfse_emissions_situacao",
+        ),
+    )
+    request_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("service_requests.id"), index=True)
+    draft_versao: Mapped[int] = mapped_column(Integer)
+    dps_id: Mapped[str] = mapped_column(String(45))
+    situacao: Mapped[str] = mapped_column(String(20))
+    tentativas: Mapped[int] = mapped_column(Integer, default=0)
+    http_status: Mapped[int | None] = mapped_column(Integer)
+    chave_acesso: Mapped[str | None] = mapped_column(String(60))
+    erros: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    mensagem: Mapped[str | None] = mapped_column(Text)
+
+
 class Document(StandardColumns, Base):
     __tablename__ = "documents"
     __table_args__ = (check_in("tipo", ("dps_xml", "nfse_xml", "danfse_pdf"), "ck_documents_tipo"),)

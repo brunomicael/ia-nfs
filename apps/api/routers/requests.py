@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
+from apps.api.routers.whatsapp import get_job_queue
 from core.config import Settings, get_settings
 from core.security.deps import current_user, require_gestor, verify_csrf
 from core.workflow.machine import InvalidTransitionError
@@ -15,12 +16,14 @@ from database.models import User
 from database.session import get_session
 from modules.nfse.drafts import DraftEditError, DraftNotEditableError, edit_draft
 from modules.review import service
+from modules.whatsapp.queue import JobQueue
 
 router = APIRouter(prefix="/requests", dependencies=[Depends(current_user), Depends(verify_csrf)])
 Gestor = Annotated[User, Depends(require_gestor)]
 Db = Annotated[Session, Depends(get_session)]
 AnyUser = Annotated[User, Depends(current_user)]
 Config = Annotated[Settings, Depends(get_settings)]
+Queue = Annotated[JobQueue, Depends(get_job_queue)]
 
 
 class ReasonIn(BaseModel):
@@ -33,16 +36,35 @@ def _conflict(message: str) -> JSONResponse:
 
 
 @router.post("/{request_id}/approve")
-def approve(request_id: uuid.UUID, db: Db, user: Gestor) -> JSONResponse:
+def approve(request_id: uuid.UUID, db: Db, user: Gestor, queue: Queue) -> JSONResponse:
     try:
         approval = service.approve(db, user, request_id)
     except service.RequestNotFoundError as exc:
         return JSONResponse({"detail": str(exc)}, status_code=404)
     except (service.ApprovalBlockedError, InvalidTransitionError) as exc:
         return _conflict(str(exc))
+    queued = service.start_emission(db, queue, request_id)  # commits, then queues; never transmits
     return JSONResponse(
-        {"id": str(request_id), "status": "approved_emission", "approval_id": str(approval.id)}
+        {
+            "id": str(request_id),
+            "status": "approved_emission",
+            "approval_id": str(approval.id),
+            "emission_queued": queued,
+        }
     )
+
+
+@router.post("/{request_id}/retry-emission")
+def retry_emission(request_id: uuid.UUID, db: Db, user: Gestor, queue: Queue) -> JSONResponse:
+    try:
+        service.retry_emission(db, user, request_id)
+    except service.RequestNotFoundError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=404)
+    except (service.RetryNotAllowedError, InvalidTransitionError) as exc:
+        return _conflict(str(exc))
+    queued = service.start_emission(db, queue, request_id)
+    return JSONResponse({"id": str(request_id), "status": "approved_emission",
+                         "emission_queued": queued})  # fmt: skip
 
 
 @router.post("/{request_id}/reject")

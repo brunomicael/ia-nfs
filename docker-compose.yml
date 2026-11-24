@@ -5,6 +5,9 @@ x-app: &app
     DATABASE_URL: postgresql+psycopg://contabil:contabil@postgres:5432/contabil
     REDIS_URL: redis://redis:6379/0
     NFSE_AMBIENTE: ${NFSE_AMBIENTE:-producao_restrita}
+    NFSE_BASE_URL: ${NFSE_BASE_URL:-}
+    CERTS_DIR: /run/secrets/certs
+    STORAGE_DIR: /data/documents
     CREDENTIAL_MASTER_KEY: ${CREDENTIAL_MASTER_KEY:-}
     CREDENTIALS_DIR: /data/credentials
     AI_GROUP_WINDOW_SECONDS: ${AI_GROUP_WINDOW_SECONDS:-20}
@@ -17,6 +20,8 @@ x-app: &app
     OFFICE_GESTOR_PASSWORD: ${OFFICE_GESTOR_PASSWORD:-}
   volumes:
     - credentials:/data/credentials
+    - documents:/data/documents
+    - ${CERTS_HOST_DIR:-./secrets/certs}:/run/secrets/certs:ro
   depends_on:
     postgres:
       condition: service_healthy
@@ -70,3 +75,4 @@ services:
 volumes:
   pgdata:
   credentials:
+  documents:

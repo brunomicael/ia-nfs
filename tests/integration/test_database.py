@@ -26,7 +26,7 @@ EXPECTED_TABLES = {
     "tenants", "tenant_settings", "llm_calls", "users", "clients", "client_contacts",
     "invoice_profiles", "client_credentials", "conversations", "messages",
     "service_requests", "nfse_drafts", "tax_calculations", "documents", "approvals",
-    "audit_logs", "dps_sequences",
+    "audit_logs", "dps_sequences", "nfse_emissions",
 }  # fmt: skip
 
 
@@ -260,12 +260,46 @@ def test_draft_has_dps_numbering_columns(session: Session) -> None:
     assert (draft.dps_serie, draft.dps_numero) == ("1", 42)
 
 
+def test_old_dps_downgrade_target_still_works_with_emissions_table(empty_db_url: str) -> None:
+    cfg = alembic_config(empty_db_url)
+    command.upgrade(cfg, "head")
+    engine = create_engine(empty_db_url)
+    assert "nfse_emissions" in inspect(engine).get_table_names()
+    command.downgrade(cfg, "0004")
+    assert "nfse_emissions" not in inspect(engine).get_table_names()
+    assert "dps_sequences" in inspect(engine).get_table_names()
+    command.upgrade(cfg, "head")
+    assert "nfse_emissions" in inspect(engine).get_table_names()
+    engine.dispose()
+
+
+def test_emission_situacao_domain_and_defaults(session: Session) -> None:
+    from database.models import NfseEmission
+
+    tenant = make_tenant(session)
+    req = ServiceRequest(tenant_id=tenant.id)
+    session.add(req)
+    session.flush()
+    ok = NfseEmission(tenant_id=tenant.id, request_id=req.id, draft_versao=1,
+                      dps_id="D" * 45, situacao="sending", tentativas=0, erros=[])  # fmt: skip
+    session.add(ok)
+    session.flush()
+    ok.erros = [{"codigo": "E1", "descricao": "x", "complemento": None}]
+    ok.situacao = "rejected"
+    session.flush()
+    session.add(NfseEmission(tenant_id=tenant.id, request_id=req.id, draft_versao=1,
+                             dps_id="D" * 45, situacao="done", tentativas=0, erros=[]))  # fmt: skip
+    with pytest.raises(IntegrityError):
+        session.flush()
+
+
 def test_dps_migration_downgrade_removes_the_new_objects(empty_db_url: str) -> None:
     cfg = alembic_config(empty_db_url)
     command.upgrade(cfg, "head")
     engine = create_engine(empty_db_url)
     assert "dps_sequences" in inspect(engine).get_table_names()
     command.downgrade(cfg, "0003")
+    assert "nfse_emissions" not in inspect(engine).get_table_names()
     assert "dps_sequences" not in inspect(engine).get_table_names()
     cols = {c["name"] for c in inspect(engine).get_columns("nfse_drafts")}
     assert "dps_numero" not in cols and "dps_serie" not in cols
