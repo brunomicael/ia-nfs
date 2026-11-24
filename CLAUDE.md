@@ -478,7 +478,7 @@ cancelled  (a partir de qualquer estado não final, pelo gestor)
 
 Implementar em etapas pequenas, com testes passando ao fim de cada uma. Não avançar de etapa com testes quebrados.
 
-1. **Fundação** — `pyproject.toml`, Docker Compose (api, worker, postgres, redis), config via `.env`, Alembic, modelos da seção 7, `/health`, ruff + mypy + pytest no CI local.
+1. ✅ **Fundação** (concluída em 2026-11-24; arquivada em `openspec/changes/archive/2026-11-24-etapa-1-fundacao`, specs em `openspec/specs/`) — `pyproject.toml`, Docker Compose (api, worker, postgres, redis), config via `.env`, Alembic, modelos da seção 7, `/health`, ruff + mypy + pytest no CI local.
 2. **Cadastros + painel básico** — login, papéis, CRUD de clientes/contatos/perfis, seed.
 3. **WhatsApp entrada** — webhook, assinatura, dedup, gravação de mensagens, identificação do cliente, enfileiramento. Testar com payloads de exemplo da Meta em fixtures.
 4. **IA** — `LLMProvider` com `AnthropicProvider` (structured outputs), tela de configuração da chave do escritório, `llm_calls`, escalonamento Haiku → Sonnet, prompt, schema de saída, casamento com perfis, parser de valor, agrupamento de mensagens, suíte de fixtures da F3.
@@ -491,6 +491,14 @@ Implementar em etapas pequenas, com testes passando ao fim de cada uma. Não ava
 10. **Fechamento** — auditoria completa, README com setup, roteiro de teste ponta a ponta.
 
 ---
+
+### Fluxo de trabalho com OpenSpec
+
+Cada etapa acima é uma mudança OpenSpec (`openspec/`): `/opsx:propose` → `/opsx:apply` → `/opsx:archive`.
+Ao arquivar, as specs vão para `openspec/specs/` e passam a descrever o comportamento vigente.
+Portão de qualidade local: `scripts/check.sh` (ruff + mypy + pytest). Setup: `README.md`.
+
+**Status:** etapa 1 concluída · próxima: etapa 2 (Cadastros + painel básico).
 
 ## 15. Convenções
 

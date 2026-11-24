@@ -32,7 +32,7 @@
 
 - [x] 5.1 Configurar ruff, mypy (strict nos pacotes `core`, `modules`, `database`) e pytest; criar script `scripts/check.sh` que roda os três e verificar saída verde
 - [x] 5.2 Verificar as regras invioláveis tocadas por esta etapa: produção da NFS-e rejeitada (2.3), `Decimal` sem `float` (3.2), segredos fora do banco/log (2.4), `tenant_id` em todas as tabelas (3.1); confirmar com `scripts/check.sh` e `openspec validate etapa-1-fundacao`
-- [ ] 5.3 Fazer o commit inicial da fundação em inglês, com a suíte completa passando
+- [x] 5.3 Fazer o commit inicial da fundação em inglês, com a suíte completa passando
 
 ## Workflow follow-up
 
