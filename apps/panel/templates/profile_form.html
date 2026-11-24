@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% from "_field.html" import field %}
+{% block title %}Perfil de nota{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>{{ "Editar perfil" if profile else "Novo perfil" }} · {{ client.razao_social }}</h1>
+  {% if errors %}<div class="errors">Corrija os campos destacados.</div>{% endif %}
+  <form method="post" action="{{ '/panel/clients/' ~ client.id ~ '/profiles/' ~ profile.id ~ '/edit' if profile else '/panel/clients/' ~ client.id ~ '/profiles' }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="grid2">
+      {{ field("nome", "Nome do perfil", values, errors, required=True) }}
+      {{ field("palavras_chave", "Palavras-chave (separadas por vírgula)", values, errors, required=True) }}
+      {{ field("cod_servico_nacional", "Código de serviço nacional", values, errors, required=True) }}
+      {{ field("cod_tributacao_municipal", "Código de tributação municipal", values, errors) }}
+      {{ field("nbs", "NBS", values, errors) }}
+      {{ field("aliquota_iss", "Alíquota de ISS (%)", values, errors, required=True) }}
+    </div>
+    <label for="descricao_padrao">Descrição padrão</label>
+    <textarea id="descricao_padrao" name="descricao_padrao" rows="3" required>{{ values.get("descricao_padrao", "") }}</textarea>
+    {% if errors.get("descricao_padrao") %}<div class="error">{{ errors["descricao_padrao"] }}</div>{% endif %}
+    <label><input type="checkbox" name="retencao_iss" {% if values.get("retencao_iss") %}checked{% endif %}> Retenção de ISS</label>
+    <label><input type="checkbox" name="ativo" {% if values.get("ativo") %}checked{% endif %}> Ativo</label>
+    <p><button type="submit">Salvar</button> <a class="btn secondary" href="/panel/clients/{{ client.id }}">Cancelar</a></p>
+  </form>
+</div>
+{% endblock %}

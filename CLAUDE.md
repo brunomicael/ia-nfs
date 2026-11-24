@@ -479,7 +479,7 @@ cancelled  (a partir de qualquer estado não final, pelo gestor)
 Implementar em etapas pequenas, com testes passando ao fim de cada uma. Não avançar de etapa com testes quebrados.
 
 1. ✅ **Fundação** (concluída em 2026-11-24; arquivada em `openspec/changes/archive/2026-11-24-etapa-1-fundacao`, specs em `openspec/specs/`) — `pyproject.toml`, Docker Compose (api, worker, postgres, redis), config via `.env`, Alembic, modelos da seção 7, `/health`, ruff + mypy + pytest no CI local.
-2. **Cadastros + painel básico** — login, papéis, CRUD de clientes/contatos/perfis, seed.
+2. ✅ **Cadastros + painel básico** (concluída em 2026-11-24) — login, papéis, CRUD de clientes/contatos/perfis, seed.
 3. **WhatsApp entrada** — webhook, assinatura, dedup, gravação de mensagens, identificação do cliente, enfileiramento. Testar com payloads de exemplo da Meta em fixtures.
 4. **IA** — `LLMProvider` com `AnthropicProvider` (structured outputs), tela de configuração da chave do escritório, `llm_calls`, escalonamento Haiku → Sonnet, prompt, schema de saída, casamento com perfis, parser de valor, agrupamento de mensagens, suíte de fixtures da F3.
 5. **Workflow + fila de revisão** — máquina de estados, telas de fila e detalhe, aprovar/rejeitar/cancelar.
@@ -498,7 +498,19 @@ Cada etapa acima é uma mudança OpenSpec (`openspec/`): `/opsx:propose` → `/o
 Ao arquivar, as specs vão para `openspec/specs/` e passam a descrever o comportamento vigente.
 Portão de qualidade local: `scripts/check.sh` (ruff + mypy + pytest). Setup: `README.md`.
 
-**Status:** etapa 1 concluída · próxima: etapa 2 (Cadastros + painel básico).
+**Estado atual do código** (verificado em 2026-11-24):
+- Config: `core/config.py` (`Settings`, `get_settings()`); segredos são `SecretStr` (inclui `database_url`, `session_secret`); `safe_summary()` para logs.
+- Banco: `database/base.py` (mixin `StandardColumns`, `check_in`), `database/models/tables.py` (16 tabelas), migrações `0001`–`0002` em `database/migrations/versions/` (Alembic; `alembic.ini` na raiz). `database/session.py` tem `get_session` (dependência FastAPI).
+- Segurança: `core/security/` (Argon2 em `passwords.py`, CSRF, dependências `current_user`/`require_gestor`/`verify_csrf`); sessão por cookie assinado (`AppSessionMiddleware` em `apps/api/main.py`). Auditoria: `core/audit.record()`.
+- Cadastros: `modules/clients/` (`validation.py` CNPJ/UF/IBGE/alíquota, `phone.py` E.164, `schemas.py`, `service.py` com isolamento por tenant, 404/409 e auditoria). API JSON em `apps/api/routers/clients.py`; painel Jinja2 em `apps/panel/` (rotas `auth.py`, `clients.py`, templates, `static/` com htmx local).
+- API: `apps/api/main.py` + `routers/health.py`, `session.py`, `clients.py`; worker RQ em `apps/worker/main.py`.
+- Convenções do código: e-mails de usuário em minúsculas; CNPJ sem máscara; alíquota de ISS em percentual (0–5, `Decimal`); telefone único por escritório; clientes/perfis são desativados, não apagados.
+- Dev: `SEED_PASSWORD=... uv run python -m scripts.seed` (só `APP_ENV=dev`) cria gestor/operador demo, 5 clientes, contatos e perfis.
+- Testes: `tests/unit` (sem serviços) e `tests/integration` (PostgreSQL/Redis do Compose; `docker compose up -d postgres redis`; fixtures `engine`, `session`, `app_client`).
+- Comandos: `uv sync`, `scripts/check.sh`, `uv run alembic upgrade head`, `docker compose up -d --build`.
+- Todo trabalho novo segue o ciclo OpenSpec acima; ao concluir uma etapa, atualizar esta seção e o status.
+
+**Status:** etapas 1 e 2 concluídas · próxima: etapa 3 (WhatsApp entrada).
 
 ## 15. Convenções
 

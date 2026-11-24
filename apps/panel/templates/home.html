@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <h1>Olá, {{ user.nome }}</h1>
+  <p class="muted">Painel do escritório. A fila de revisão chega na etapa 5.</p>
+  {% if user.papel == "gestor" %}<a class="btn" href="/panel/clients">Clientes</a>{% endif %}
+</div>
+{% endblock %}

@@ -5,5 +5,5 @@ cd "$(dirname "$0")/.."
 
 uv run ruff check .
 uv run ruff format --check .
-uv run mypy apps core modules database tests
+uv run mypy apps core modules database scripts tests
 uv run pytest -q

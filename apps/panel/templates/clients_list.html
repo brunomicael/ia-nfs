@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Clientes{% endblock %}
+{% block content %}
+<div class="card">
+  <div style="display:flex;justify-content:space-between;align-items:center">
+    <h1>Clientes</h1><a class="btn" href="/panel/clients/new">Novo cliente</a>
+  </div>
+  {% if clients %}
+  <table>
+    <thead><tr><th>Razão social</th><th>CNPJ</th><th>Regime</th><th>UF</th><th>Situação</th></tr></thead>
+    <tbody>
+    {% for c in clients %}
+      <tr>
+        <td><a href="/panel/clients/{{ c.id }}">{{ c.razao_social }}</a></td>
+        <td>{{ c.cnpj }}</td><td>{{ c.regime_tributario }}</td><td>{{ c.uf }}</td>
+        <td><span class="tag">{{ c.situacao }}</span></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">Nenhum cliente cadastrado.</p>{% endif %}
+</div>
+{% endblock %}

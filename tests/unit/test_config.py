@@ -65,3 +65,15 @@ def test_no_production_nfse_url_in_source() -> None:
             if pattern.search(f.read_text()):
                 offenders.append(str(f))
     assert not offenders, offenders
+
+
+def test_session_secret_generated_in_dev() -> None:
+    s = make(database_url=DB)
+    assert len(s.session_secret.get_secret_value()) >= 32
+
+
+def test_session_secret_required_outside_dev() -> None:
+    with pytest.raises(ValidationError) as exc:
+        make(database_url=DB, app_env="prod")
+    assert "SESSION_SECRET" in str(exc.value)
+    assert make(database_url=DB, app_env="prod", session_secret="x" * 40)

@@ -1,9 +1,10 @@
 """Application settings loaded from environment variables (and an optional .env file)."""
 
+import secrets
 from functools import lru_cache
 from typing import Any
 
-from pydantic import SecretStr, field_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ALLOWED_NFSE_AMBIENTE = "producao_restrita"
@@ -14,6 +15,7 @@ class Settings(BaseSettings):
 
     app_env: str = "dev"
     database_url: SecretStr
+    session_secret: SecretStr = SecretStr("")
     redis_url: SecretStr = SecretStr("redis://localhost:6379/0")
 
     whatsapp_phone_number_id: str = ""
@@ -49,6 +51,16 @@ class Settings(BaseSettings):
                 f"NFSE_AMBIENTE must be '{ALLOWED_NFSE_AMBIENTE}' in the MVP (got '{value}')"
             )
         return value
+
+    @model_validator(mode="after")
+    def _session_secret_required_outside_dev(self) -> "Settings":
+        if self.session_secret.get_secret_value():
+            return self
+        if self.app_env != "dev":
+            raise ValueError("SESSION_SECRET is required when APP_ENV is not 'dev'")
+        # dev only: ephemeral secret, sessions do not survive a restart
+        self.session_secret = SecretStr(secrets.token_urlsafe(32))
+        return self
 
     def safe_summary(self) -> dict[str, Any]:
         """Settings for logging: secrets are masked, database credentials are dropped."""

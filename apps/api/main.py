@@ -2,12 +2,38 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.sessions import SessionMiddleware
+from starlette.responses import Response
+from starlette.types import ASGIApp
 
-from apps.api.routers import health
+from apps.api.routers import clients, health, session
+from apps.panel import auth as panel_auth
+from apps.panel import clients as panel_clients
+from apps.panel.common import STATIC_DIR
 from core.config import get_settings
+from core.security.deps import NotAuthenticated
+from modules.clients.service import ConflictError, NotFoundError
 
 logger = logging.getLogger(__name__)
+
+
+class AppSessionMiddleware(SessionMiddleware):
+    """Signed-cookie session configured from settings when the middleware stack is built
+    (first request), so importing the app does not require a configured environment."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        settings = get_settings()
+        super().__init__(
+            app,
+            secret_key=settings.session_secret.get_secret_value(),
+            session_cookie="session",
+            same_site="lax",
+            https_only=settings.app_env != "dev",
+            max_age=60 * 60 * 12,
+        )
 
 
 @asynccontextmanager
@@ -18,5 +44,28 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     yield
 
 
+async def not_authenticated_handler(request: Request, _exc: Exception) -> Response:
+    if request.url.path.startswith("/panel"):
+        return RedirectResponse("/panel/login", status_code=303)
+    return JSONResponse({"detail": "Não autenticado"}, status_code=401)
+
+
+async def not_found_handler(_request: Request, exc: Exception) -> Response:
+    return JSONResponse({"detail": str(exc)}, status_code=404)
+
+
+async def conflict_handler(_request: Request, exc: Exception) -> Response:
+    return JSONResponse({"detail": str(exc)}, status_code=409)
+
+
 app = FastAPI(title="contabil-ai", lifespan=lifespan)
+app.add_middleware(AppSessionMiddleware)
+app.add_exception_handler(NotAuthenticated, not_authenticated_handler)
+app.add_exception_handler(NotFoundError, not_found_handler)
+app.add_exception_handler(ConflictError, conflict_handler)
+app.mount("/panel/static", StaticFiles(directory=STATIC_DIR), name="panel-static")
 app.include_router(health.router)
+app.include_router(session.router)
+app.include_router(clients.router)
+app.include_router(panel_auth.router)
+app.include_router(panel_clients.router)

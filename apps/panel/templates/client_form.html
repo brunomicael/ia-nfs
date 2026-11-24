@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% from "_field.html" import field, select %}
+{% block title %}{{ "Editar cliente" if client else "Novo cliente" }}{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>{{ "Editar cliente" if client else "Novo cliente" }}</h1>
+  {% if errors %}<div class="errors">Corrija os campos destacados.</div>{% endif %}
+  <form method="post" action="{{ '/panel/clients/' ~ client.id ~ '/edit' if client else '/panel/clients/' }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="grid2">
+      {{ field("cnpj", "CNPJ", values, errors, required=True) }}
+      {{ field("razao_social", "Razão social", values, errors, required=True) }}
+      {{ field("nome_contato", "Nome do contato", values, errors) }}
+      {{ select("regime_tributario", "Regime tributário", regimes, values, errors) }}
+      {{ field("municipio_ibge", "Município (código IBGE)", values, errors, required=True) }}
+      {{ field("uf", "UF", values, errors, required=True) }}
+      {{ field("inscricao_municipal", "Inscrição municipal", values, errors) }}
+      {{ select("anexo_simples", "Anexo do Simples", anexos, values, errors) }}
+      {{ select("opcao_ibs_cbs", "Apuração de IBS/CBS", opcoes, values, errors) }}
+    </div>
+    <p><button type="submit">Salvar</button> <a class="btn secondary" href="/panel/clients/">Cancelar</a></p>
+  </form>
+</div>
+{% endblock %}

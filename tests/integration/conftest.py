@@ -2,12 +2,16 @@
 
 import os
 from collections.abc import Iterator
+from typing import TYPE_CHECKING
 
 import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.orm import Session
+
+if TYPE_CHECKING:
+    from fastapi.testclient import TestClient
 
 ADMIN_URL = os.environ.get(
     "TEST_ADMIN_DATABASE_URL", "postgresql+psycopg://contabil:contabil@localhost:5432/postgres"
@@ -53,3 +57,31 @@ def session(engine: Engine) -> Iterator[Session]:
     with Session(engine) as s:
         yield s
         s.rollback()
+
+
+@pytest.fixture
+def app_client(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> Iterator["TestClient"]:
+    """TestClient wired to the migrated test database."""
+    from fastapi.testclient import TestClient
+
+    from apps.api.main import app
+    from core.config import get_settings
+    from database.session import get_session
+
+    monkeypatch.setenv("DATABASE_URL", str(engine.url.render_as_string(hide_password=False)))
+    get_settings.cache_clear()
+
+    def override() -> Iterator[Session]:
+        with Session(engine, expire_on_commit=False) as s:
+            try:
+                yield s
+                s.commit()
+            except Exception:
+                s.rollback()
+                raise
+
+    app.dependency_overrides[get_session] = override
+    with TestClient(app, follow_redirects=False) as client:
+        yield client
+    app.dependency_overrides.clear()
+    get_settings.cache_clear()

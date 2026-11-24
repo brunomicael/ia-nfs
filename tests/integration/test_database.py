@@ -161,3 +161,40 @@ def test_approval_action_domain(session: Session) -> None:
 def test_uuid_primary_keys(session: Session) -> None:
     tenant = make_tenant(session)
     assert isinstance(tenant.id, uuid.UUID)
+
+
+def _client(tenant: Tenant, cnpj: str = "11222333000181") -> Client:
+    return Client(
+        tenant_id=tenant.id, cnpj=cnpj, razao_social="r", regime_tributario="simples_nacional",
+        municipio_ibge="3106200", uf="MG",
+    )  # fmt: skip
+
+
+def test_unique_cnpj_per_tenant(session: Session) -> None:
+    tenant = make_tenant(session)
+    session.add_all([_client(tenant), _client(tenant)])
+    with pytest.raises(IntegrityError):
+        session.flush()
+
+
+def test_unique_phone_per_tenant(session: Session) -> None:
+    tenant = make_tenant(session)
+    a, b = _client(tenant), _client(tenant, cnpj="22333444000181")
+    session.add_all([a, b])
+    session.flush()
+    for c in (a, b):
+        session.add(
+            ClientContact(tenant_id=tenant.id, client_id=c.id, telefone_e164="+5531999999999")
+        )
+    with pytest.raises(IntegrityError):
+        session.flush()
+
+
+def test_downgrade_one_step_removes_unique_constraints(empty_db_url: str) -> None:
+    cfg = alembic_config(empty_db_url)
+    command.upgrade(cfg, "head")
+    command.downgrade(cfg, "0001")
+    engine = create_engine(empty_db_url)
+    names = {u["name"] for u in inspect(engine).get_unique_constraints("clients")}
+    assert "uq_clients_tenant_cnpj" not in names
+    engine.dispose()

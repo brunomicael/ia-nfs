@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Entrar{% endblock %}
+{% block content %}
+<div class="card" style="max-width:380px;margin:3rem auto">
+  <h1>Entrar</h1>
+  {% if error %}<div class="errors">{{ error }}</div>{% endif %}
+  <form method="post" action="/panel/login">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="email">E-mail</label>
+    <input id="email" name="email" type="email" required autofocus>
+    <label for="password">Senha</label>
+    <input id="password" name="password" type="password" required>
+    <p><button type="submit">Entrar</button></p>
+  </form>
+</div>
+{% endblock %}

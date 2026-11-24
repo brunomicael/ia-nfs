@@ -23,11 +23,27 @@ curl localhost:8000/health                # {"status":"ok","checks":{...}}
 O container `api` aplica as migrações ao iniciar. Os containers `danfse` e `rtc-simples`
 entram nas etapas 8 e 6b.
 
+## Painel e cadastros (etapa 2)
+
+```bash
+SEED_PASSWORD='uma-senha' uv run python -m scripts.seed   # só com APP_ENV=dev; idempotente
+```
+
+O seed cria 1 escritório, 1 gestor (`gestor@demo.local`), 1 operador (`operador@demo.local`),
+5 clientes com contatos e perfis de nota. Sem `SEED_PASSWORD`, uma senha aleatória é gerada e
+exibida uma única vez (vale só para usuários recém-criados).
+
+- Painel: `http://localhost:8000/panel/login` → Clientes (somente `gestor`).
+- API JSON (cookie de sessão + cabeçalho `X-CSRF-Token`, obtido em `GET /session`):
+  `/clients`, `/clients/{id}/contacts`, `/clients/{id}/invoice-profiles`.
+- Cadastros são exclusivos do `gestor`; `operador` recebe 403. Sem sessão: 401 (API) ou redirecionamento ao login (painel).
+
 ## Variáveis de ambiente
 
 Veja `.env.example`. Pontos importantes:
 
 - `DATABASE_URL` é obrigatória; a aplicação não inicia sem ela.
+- `SESSION_SECRET` assina o cookie de sessão; obrigatório fora de `APP_ENV=dev` (em dev é gerado a cada início).
 - `NFSE_AMBIENTE` só aceita `producao_restrita`; qualquer outro valor (inclusive `producao`)
   bloqueia a inicialização.
 - A chave da Claude API é do escritório e é cadastrada no painel (etapa 4), não no `.env`.

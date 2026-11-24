@@ -72,6 +72,7 @@ class Client(StandardColumns, Base):
             ("no_das", "regime_regular", "nao_informado"),
             "ck_clients_opcao_ibs_cbs",
         ),
+        UniqueConstraint("tenant_id", "cnpj", name="uq_clients_tenant_cnpj"),
     )
     cnpj: Mapped[str] = mapped_column(String(14))
     razao_social: Mapped[str] = mapped_column(String(200))
@@ -87,7 +88,10 @@ class Client(StandardColumns, Base):
 
 class ClientContact(StandardColumns, Base):
     __tablename__ = "client_contacts"
-    __table_args__ = (CheckConstraint(f"telefone_e164 ~ '{E164}'", name="ck_contacts_e164"),)
+    __table_args__ = (
+        CheckConstraint(f"telefone_e164 ~ '{E164}'", name="ck_contacts_e164"),
+        UniqueConstraint("tenant_id", "telefone_e164", name="uq_contacts_tenant_phone"),
+    )
     client_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("clients.id"), index=True)
     telefone_e164: Mapped[str] = mapped_column(String(16), index=True)
     nome: Mapped[str | None] = mapped_column(String(200))

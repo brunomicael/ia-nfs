@@ -1,0 +1,318 @@
+"""Panel screens for clients, contacts and invoice profiles (gestor only)."""
+
+import uuid
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import RedirectResponse
+from pydantic import ValidationError
+from sqlalchemy.orm import Session
+from starlette.responses import Response
+
+from apps.panel.common import render
+from apps.panel.forms import errors_pt
+from core.security.deps import current_user, require_gestor, verify_csrf
+from database.models import User
+from database.session import get_session
+from modules.clients import service
+from modules.clients.schemas import ClientIn, ContactIn, ProfileIn
+
+router = APIRouter(
+    prefix="/panel/clients",
+    dependencies=[Depends(current_user), Depends(verify_csrf)],
+)
+Gestor = Annotated[User, Depends(require_gestor)]
+Db = Annotated[Session, Depends(get_session)]
+
+CLIENT_FIELDS = (
+    "cnpj",
+    "razao_social",
+    "nome_contato",
+    "regime_tributario",
+    "municipio_ibge",
+    "uf",
+    "inscricao_municipal",
+    "anexo_simples",
+    "opcao_ibs_cbs",
+)
+OPTIONS: dict[str, Any] = {
+    "regimes": ["simples_nacional", "lucro_presumido", "lucro_real", "mei"],
+    "anexos": ["", "I", "II", "III", "IV", "V"],
+    "opcoes": ["nao_informado", "no_das", "regime_regular"],
+}
+
+
+async def _form(request: Request) -> dict[str, Any]:
+    data = await request.form()
+    return {k: v for k, v in data.items() if k != "csrf_token" and isinstance(v, str)}
+
+
+def _redirect(path: str) -> RedirectResponse:
+    return RedirectResponse(path, status_code=303)
+
+
+# ---- clients ----------------------------------------------------------------------------
+
+
+@router.get("/")
+def list_clients(request: Request, db: Db, user: Gestor) -> Response:
+    return render(request, "clients_list.html", user=user, clients=service.list_clients(db, user))
+
+
+@router.get("/new")
+def new_client(request: Request, user: Gestor) -> Response:
+    return render(
+        request, "client_form.html", user=user, values={}, errors={}, client=None, **OPTIONS
+    )
+
+
+@router.post("/")
+async def create_client(request: Request, db: Db, user: Gestor) -> Response:
+    values = await _form(request)
+    errors: dict[str, str] = {}
+    try:
+        client = service.create_client(db, user, ClientIn(**values))
+        return _redirect(f"/panel/clients/{client.id}")
+    except ValidationError as exc:
+        errors = errors_pt(exc)
+    except service.ConflictError as exc:
+        errors = {"cnpj": str(exc)}
+    return render(
+        request,
+        "client_form.html",
+        status_code=422,
+        user=user,
+        values=values,
+        errors=errors,
+        client=None,
+        **OPTIONS,
+    )
+
+
+@router.get("/{client_id}")
+def client_detail(request: Request, client_id: uuid.UUID, db: Db, user: Gestor) -> Response:
+    return _detail(request, db, user, client_id)
+
+
+def _detail(
+    request: Request,
+    db: Session,
+    user: User,
+    client_id: uuid.UUID,
+    status: int = 200,
+    contact_values: dict[str, Any] | None = None,
+    contact_errors: dict[str, str] | None = None,
+) -> Response:
+    return render(
+        request,
+        "client_detail.html",
+        status_code=status,
+        user=user,
+        client=service.get_client(db, user, client_id),
+        contacts=service.list_contacts(db, user, client_id),
+        profiles=service.list_profiles(db, user, client_id),
+        contact_values=contact_values or {},
+        contact_errors=contact_errors or {},
+    )
+
+
+@router.get("/{client_id}/edit")
+def edit_client(request: Request, client_id: uuid.UUID, db: Db, user: Gestor) -> Response:
+    client = service.get_client(db, user, client_id)
+    values = {f: getattr(client, f) or "" for f in CLIENT_FIELDS}
+    return render(
+        request, "client_form.html", user=user, values=values, errors={}, client=client, **OPTIONS
+    )
+
+
+@router.post("/{client_id}/edit")
+async def update_client(request: Request, client_id: uuid.UUID, db: Db, user: Gestor) -> Response:
+    values = await _form(request)
+    client = service.get_client(db, user, client_id)
+    try:
+        service.update_client(db, user, client_id, ClientIn(**values))
+        return _redirect(f"/panel/clients/{client_id}")
+    except ValidationError as exc:
+        errors = errors_pt(exc)
+    except service.ConflictError as exc:
+        errors = {"cnpj": str(exc)}
+    return render(
+        request,
+        "client_form.html",
+        status_code=422,
+        user=user,
+        values=values,
+        errors=errors,
+        client=client,
+        **OPTIONS,
+    )
+
+
+@router.post("/{client_id}/deactivate")
+def deactivate_client(client_id: uuid.UUID, db: Db, user: Gestor) -> Response:
+    service.deactivate_client(db, user, client_id)
+    return _redirect(f"/panel/clients/{client_id}")
+
+
+# ---- contacts ---------------------------------------------------------------------------
+
+
+@router.post("/{client_id}/contacts")
+async def add_contact(request: Request, client_id: uuid.UUID, db: Db, user: Gestor) -> Response:
+    values = await _form(request)
+    try:
+        service.create_contact(
+            db,
+            user,
+            client_id,
+            ContactIn(
+                telefone=values.get("telefone", ""),
+                nome=values.get("nome") or None,
+                autorizado_a_solicitar="autorizado_a_solicitar" in values,
+            ),
+        )
+        return _redirect(f"/panel/clients/{client_id}")
+    except ValidationError as exc:
+        errors = errors_pt(exc)
+    except service.ConflictError as exc:
+        errors = {"telefone": str(exc)}
+    return _detail(request, db, user, client_id, 422, values, errors)
+
+
+@router.post("/{client_id}/contacts/{contact_id}/delete")
+def remove_contact(client_id: uuid.UUID, contact_id: uuid.UUID, db: Db, user: Gestor) -> Response:
+    service.delete_contact(db, user, client_id, contact_id)
+    return _redirect(f"/panel/clients/{client_id}")
+
+
+@router.post("/{client_id}/contacts/{contact_id}/toggle")
+def toggle_contact(client_id: uuid.UUID, contact_id: uuid.UUID, db: Db, user: Gestor) -> Response:
+    c = service.get_contact(db, user, client_id, contact_id)
+    service.update_contact(
+        db,
+        user,
+        client_id,
+        contact_id,
+        ContactIn(
+            telefone=c.telefone_e164,
+            nome=c.nome,
+            autorizado_a_solicitar=not c.autorizado_a_solicitar,
+        ),
+    )
+    return _redirect(f"/panel/clients/{client_id}")
+
+
+# ---- invoice profiles --------------------------------------------------------------------
+
+PROFILE_FIELDS = (
+    "nome",
+    "palavras_chave",
+    "cod_servico_nacional",
+    "cod_tributacao_municipal",
+    "nbs",
+    "descricao_padrao",
+    "aliquota_iss",
+)
+
+
+def _profile_in(values: dict[str, Any], tomador: dict[str, Any] | None) -> ProfileIn:
+    return ProfileIn(
+        nome=values.get("nome", ""),
+        palavras_chave=[k for k in values.get("palavras_chave", "").split(",")],
+        cod_servico_nacional=values.get("cod_servico_nacional", ""),
+        cod_tributacao_municipal=values.get("cod_tributacao_municipal") or None,
+        nbs=values.get("nbs") or None,
+        descricao_padrao=values.get("descricao_padrao", ""),
+        aliquota_iss=values.get("aliquota_iss", "").replace(",", "."),
+        retencao_iss="retencao_iss" in values,
+        ativo="ativo" in values,
+        tomador_padrao=tomador,  # not editable in the form; preserved as is
+    )
+
+
+@router.get("/{client_id}/profiles/new")
+def new_profile(request: Request, client_id: uuid.UUID, db: Db, user: Gestor) -> Response:
+    client = service.get_client(db, user, client_id)
+    values = {"ativo": "on"}
+    return render(
+        request,
+        "profile_form.html",
+        user=user,
+        client=client,
+        values=values,
+        errors={},
+        profile=None,
+    )
+
+
+@router.post("/{client_id}/profiles")
+async def create_profile(request: Request, client_id: uuid.UUID, db: Db, user: Gestor) -> Response:
+    values = await _form(request)
+    client = service.get_client(db, user, client_id)
+    try:
+        service.create_profile(db, user, client_id, _profile_in(values, None))
+        return _redirect(f"/panel/clients/{client_id}")
+    except ValidationError as exc:
+        errors = errors_pt(exc)
+    return render(
+        request,
+        "profile_form.html",
+        status_code=422,
+        user=user,
+        client=client,
+        values=values,
+        errors=errors,
+        profile=None,
+    )
+
+
+@router.get("/{client_id}/profiles/{profile_id}/edit")
+def edit_profile(
+    request: Request, client_id: uuid.UUID, profile_id: uuid.UUID, db: Db, user: Gestor
+) -> Response:
+    client = service.get_client(db, user, client_id)
+    p = service.get_profile(db, user, client_id, profile_id)
+    values: dict[str, Any] = {f: getattr(p, f) or "" for f in PROFILE_FIELDS}
+    values["palavras_chave"] = ", ".join(p.palavras_chave)
+    values["aliquota_iss"] = str(p.aliquota_iss)
+    if p.retencao_iss:
+        values["retencao_iss"] = "on"
+    if p.ativo:
+        values["ativo"] = "on"
+    return render(
+        request, "profile_form.html", user=user, client=client, values=values, errors={}, profile=p
+    )
+
+
+@router.post("/{client_id}/profiles/{profile_id}/edit")
+async def update_profile(
+    request: Request, client_id: uuid.UUID, profile_id: uuid.UUID, db: Db, user: Gestor
+) -> Response:
+    values = await _form(request)
+    client = service.get_client(db, user, client_id)
+    p = service.get_profile(db, user, client_id, profile_id)
+    try:
+        service.update_profile(
+            db, user, client_id, profile_id, _profile_in(values, p.tomador_padrao)
+        )
+        return _redirect(f"/panel/clients/{client_id}")
+    except ValidationError as exc:
+        errors = errors_pt(exc)
+    return render(
+        request,
+        "profile_form.html",
+        status_code=422,
+        user=user,
+        client=client,
+        values=values,
+        errors=errors,
+        profile=p,
+    )
+
+
+@router.post("/{client_id}/profiles/{profile_id}/deactivate")
+def deactivate_profile(
+    client_id: uuid.UUID, profile_id: uuid.UUID, db: Db, user: Gestor
+) -> Response:
+    service.deactivate_profile(db, user, client_id, profile_id)
+    return _redirect(f"/panel/clients/{client_id}")
