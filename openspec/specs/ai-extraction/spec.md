@@ -64,11 +64,15 @@ O sistema SHALL enviar ao modelo apenas o texto das mensagens, o nome do cliente
 - **THEN** o texto enviado ao modelo não contém o CPF e o rascunho recebe o documento extraído por código
 
 ### Requirement: Rascunho sem DPS e destino final
-Para pedido completo (valor e perfil válidos), o sistema SHALL criar um rascunho de NFS-e com valor, perfil, descrição, tomador e competência, sem XML, e marcar a solicitação como `awaiting_review`; nenhuma transmissão MUST ocorrer.
+Para pedido completo (valor e perfil válidos), o sistema SHALL criar um rascunho de NFS-e com valor, perfil, descrição, tomador e competência, gerar e validar a DPS desse rascunho, e marcar a solicitação como `awaiting_review`; nenhuma transmissão MUST ocorrer, e uma DPS com erros SHALL manter a solicitação em revisão com os erros registrados.
 
 #### Scenario: Pedido completo
 - **WHEN** a análise conclui com valor e perfil válidos
-- **THEN** existe um `nfse_drafts` sem `dps_xml` com `valor` exato em `Decimal` e a solicitação está em `awaiting_review`
+- **THEN** existe um `nfse_drafts` com `valor` exato em `Decimal`, DPS gerada e sem erros, e a solicitação está em `awaiting_review`
+
+#### Scenario: Dados que impedem a DPS
+- **WHEN** a análise conclui mas a DPS resultante tem erros
+- **THEN** o rascunho guarda os erros, a solicitação fica em `awaiting_review` e a aprovação permanece bloqueada
 
 ### Requirement: Somente ferramentas permitidas
 A IA SHALL ter acesso apenas às ferramentas `get_client_profile`, `get_invoice_profiles`, `prepare_nfse_draft`, `get_request_status` e `flag_for_manager`, e MUST NOT existir ferramenta de emissão, envio, acesso a certificado ou cálculo de tributo.
