@@ -513,7 +513,7 @@ Implementar em etapas pequenas, com testes passando ao fim de cada uma. Não ava
 1. ✅ **Fundação** (concluída em 2026-11-24; arquivada em `openspec/changes/archive/2026-11-24-etapa-1-fundacao`, specs em `openspec/specs/`) — `pyproject.toml`, Docker Compose (api, worker, postgres, redis), config via `.env`, Alembic, modelos da seção 7, `/health`, ruff + mypy + pytest no CI local.
 2. ✅ **Cadastros + painel básico** (concluída em 2026-11-24; arquivada em `openspec/changes/archive/2026-11-24-etapa-2-cadastros-painel`) — login, papéis, CRUD de clientes/contatos/perfis, seed.
 3. ✅ **WhatsApp entrada** (concluída em 2026-11-24; arquivada em `openspec/changes/archive/2026-11-24-etapa-3-whatsapp-entrada`) — webhook, assinatura, dedup, gravação de mensagens, identificação do cliente, enfileiramento. Testar com payloads de exemplo da Meta em fixtures.
-4. ✅ **IA** (implementada em 2026-11-24; mudança `etapa-4-ia` aguardando arquivamento) — `CredentialStore`, `LLMProvider` com `AnthropicProvider` (structured outputs), tela de configuração da chave do escritório, `llm_calls`, escalonamento Haiku → Sonnet, prompt, schema de saída, casamento com perfis, parser de valor, agrupamento de mensagens, suíte de fixtures da F3.
+4. ✅ **IA** (concluída em 2026-11-24; arquivada em `openspec/changes/archive/2026-11-24-etapa-4-ia`) — `CredentialStore`, `LLMProvider` com `AnthropicProvider` (structured outputs), tela de configuração da chave do escritório, `llm_calls`, escalonamento Haiku → Sonnet, prompt, schema de saída, casamento com perfis, parser de valor, agrupamento de mensagens, suíte de fixtures da F3.
 5. **Workflow + fila de revisão** — máquina de estados, telas de fila e detalhe, aprovar/rejeitar/cancelar.
 6. **DPS** — builder, XSDs oficiais, validação, edição de rascunho no painel.
 6b. **Prévia RTC Simples** — submodule fixado, script de build da base offline, container `rtc-simples`, `RtcCalculator`, tabela `tax_calculations`, bloco na tela de revisão, testes de regressão.
@@ -543,13 +543,13 @@ Portão de qualidade local: `scripts/check.sh` (ruff + mypy + pytest). Setup: `R
 - Escritório único: `core/tenancy.py` (`get_office`), `scripts/bootstrap_office.py` (`bootstrap_office`, roda no start do container `api`; variáveis `OFFICE_*`); `/health` informa `office` (`ok`/`not_configured`); o painel mostra o nome do escritório.
 - Dev: `SEED_PASSWORD=... [SEED_CONTACT_PHONE=...] uv run python -m scripts.seed` (só `APP_ENV=dev`) reutiliza o bootstrap e cria operador demo, 5 clientes, contatos e perfis; `SEED_CONTACT_PHONE` vira o contato autorizado do primeiro cliente (teste real via WhatsApp).
 - Testes: `tests/unit` (sem serviços) e `tests/integration` (PostgreSQL/Redis do Compose; `docker compose up -d postgres redis`; fixtures `engine`, `session`, `app_client`).
-- Specs vigentes em `openspec/specs/` (8; as de IA entram ao arquivar a etapa 4): `app-configuration`, `client-registry`, `data-persistence`, `health-monitoring`, `inbound-processing`, `office-setup`, `panel-authentication`, `whatsapp-webhook`.
+- Specs vigentes em `openspec/specs/` (11): `ai-extraction`, `ai-settings`, `app-configuration`, `client-registry`, `credential-store`, `data-persistence`, `health-monitoring`, `inbound-processing`, `office-setup`, `panel-authentication`, `whatsapp-webhook`.
 - Qualidade: `scripts/check.sh` roda ruff, mypy (estrito em `core`, `modules`, `database`) e pytest; 435 testes passando em 2026-11-24 (inclui a suíte F3 de 33 mensagens e workers RQ reais).
 - Comandos: `uv sync`, `scripts/check.sh`, `uv run alembic upgrade head`, `docker compose up -d --build`.
 - O que já funciona de ponta a ponta: login do gestor → cadastro de clientes/contatos/perfis → chave da IA do escritório no painel → mensagem assinada no webhook → mensagem gravada sem duplicar → solicitação analisada pela IA → `awaiting_review`/`awaiting_info`/`needs_human` no banco (ainda sem tela de fila). Nada é enviado ao cliente. **Ainda não verificado:** o caminho com a chave real da Anthropic (sem chave de desenvolvimento no ambiente de teste); os testes usam provedor falso e a recusa de chave inválida foi confirmada contra a API real.
 - Todo trabalho novo segue o ciclo OpenSpec acima; ao concluir uma etapa, atualizar esta seção e o status.
 
-**Status:** etapas 1 e 2 e 3 arquivadas, etapa 4 implementada (aguardando `/opsx:archive etapa-4-ia`); ajuste de escritório único aplicado (arquivado em `openspec/changes/archive/2026-11-24-mvp-escritorio-unico`) · próxima: etapa 5 (workflow + fila de revisão).
+**Status:** etapas 1, 2, 3 e 4 concluídas e arquivadas; ajuste de escritório único aplicado (arquivado em `openspec/changes/archive/2026-11-24-mvp-escritorio-unico`) · próxima: etapa 5 (workflow + fila de revisão).
 
 ## 15. Convenções
 
