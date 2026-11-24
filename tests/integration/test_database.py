@@ -26,7 +26,7 @@ EXPECTED_TABLES = {
     "tenants", "tenant_settings", "llm_calls", "users", "clients", "client_contacts",
     "invoice_profiles", "client_credentials", "conversations", "messages",
     "service_requests", "nfse_drafts", "tax_calculations", "documents", "approvals",
-    "audit_logs",
+    "audit_logs", "dps_sequences",
 }  # fmt: skip
 
 
@@ -228,4 +228,45 @@ def test_downgrade_removes_delivery_columns(empty_db_url: str) -> None:
     engine = create_engine(empty_db_url)
     cols = {c["name"] for c in inspect(engine).get_columns("messages")}
     assert "delivery_status" not in cols and "delivery_status_at" not in cols
+    engine.dispose()
+
+
+def test_dps_sequence_is_unique_per_client_and_series(session: Session) -> None:
+    from database.models import DpsSequence
+
+    tenant = make_tenant(session)
+    client = _client(tenant)
+    session.add(client)
+    session.flush()
+    session.add(DpsSequence(tenant_id=tenant.id, client_id=client.id, serie="1", ultimo_numero=0))
+    session.flush()
+    session.add(DpsSequence(tenant_id=tenant.id, client_id=client.id, serie="2", ultimo_numero=0))
+    session.flush()  # another series for the same client is fine
+    session.add(DpsSequence(tenant_id=tenant.id, client_id=client.id, serie="1", ultimo_numero=5))
+    with pytest.raises(IntegrityError):
+        session.flush()
+
+
+def test_draft_has_dps_numbering_columns(session: Session) -> None:
+    tenant = make_tenant(session)
+    req = ServiceRequest(tenant_id=tenant.id)
+    session.add(req)
+    session.flush()
+    draft = NfseDraft(tenant_id=tenant.id, request_id=req.id, valor=Decimal("1.00"),
+                      dps_serie="1", dps_numero=42)  # fmt: skip
+    session.add(draft)
+    session.commit()
+    session.refresh(draft)
+    assert (draft.dps_serie, draft.dps_numero) == ("1", 42)
+
+
+def test_dps_migration_downgrade_removes_the_new_objects(empty_db_url: str) -> None:
+    cfg = alembic_config(empty_db_url)
+    command.upgrade(cfg, "head")
+    engine = create_engine(empty_db_url)
+    assert "dps_sequences" in inspect(engine).get_table_names()
+    command.downgrade(cfg, "0003")
+    assert "dps_sequences" not in inspect(engine).get_table_names()
+    cols = {c["name"] for c in inspect(engine).get_columns("nfse_drafts")}
+    assert "dps_numero" not in cols and "dps_serie" not in cols
     engine.dispose()

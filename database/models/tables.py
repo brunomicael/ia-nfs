@@ -188,6 +188,18 @@ class NfseDraft(StandardColumns, Base):
     dps_xml: Mapped[str | None] = mapped_column(Text)
     validation_errors: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
     versao: Mapped[int] = mapped_column(Integer, default=1)
+    dps_serie: Mapped[str | None] = mapped_column(String(5))  # allocated once per request
+    dps_numero: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class DpsSequence(StandardColumns, Base):
+    """Last DPS number allocated per client and series (row-locked on allocation)."""
+
+    __tablename__ = "dps_sequences"
+    __table_args__ = (UniqueConstraint("client_id", "serie", name="uq_dps_sequences_client_serie"),)
+    client_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("clients.id"), index=True)
+    serie: Mapped[str] = mapped_column(String(5), default="1")
+    ultimo_numero: Mapped[int] = mapped_column(BigInteger, default=0)
 
 
 class TaxCalculation(StandardColumns, Base):

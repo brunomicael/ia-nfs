@@ -132,7 +132,7 @@ def analyze_request(
     if cap_reached(session, tenant_id, tenant_settings.llm_monthly_token_cap, now):
         return _flag(session, request, CAP_REACHED, "cap_reached", alert=True)
 
-    router = ToolRouter(session, tenant_id)
+    router = ToolRouter(session, tenant_id, settings.nfse_xsd_version)
     if request.client_id is None:  # cannot happen for `received`, but never guess
         return _flag(session, request, "Solicitação sem cliente identificado", "no_client")
     client = router.call("get_client_profile", client_id=request.client_id)

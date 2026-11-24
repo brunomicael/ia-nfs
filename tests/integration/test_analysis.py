@@ -32,6 +32,7 @@ from database.models import (
     Tenant,
     TenantSettings,
 )
+from modules.nfse.xsd_validator import validate_dps
 from modules.requests.analysis import analyze_request
 from modules.requests.intake import process_inbound_message
 from modules.whatsapp.ingestion import record_inbound
@@ -122,7 +123,7 @@ def refresh(session: Session, request: ServiceRequest) -> ServiceRequest:
     return request
 
 
-def test_complete_request_gets_a_draft_without_xml_and_awaits_review(env: Env) -> None:
+def test_complete_request_gets_a_draft_with_a_valid_dps_and_awaits_review(env: Env) -> None:
     req = env.message(
         "Bom dia, preciso de uma nota fiscal de R$ 1.500,00 referente ao serviço de pintura"
     )
@@ -139,7 +140,9 @@ def test_complete_request_gets_a_draft_without_xml_and_awaits_review(env: Env) -
     draft = env.session.scalars(select(NfseDraft)).one()
     assert (draft.request_id, draft.profile_id, draft.versao) == (req.id, env.pintura.id, 1)
     assert draft.valor == Decimal("1500.00") and isinstance(draft.valor, Decimal)
-    assert draft.dps_xml is None and draft.validation_errors == ["DPS ainda não gerada"]
+    assert draft.dps_xml and draft.validation_errors == []
+    assert validate_dps(draft.dps_xml) == [] and "<vServ>1500.00</vServ>" in draft.dps_xml
+    assert (draft.dps_serie, draft.dps_numero) == ("1", 1)
     assert draft.descricao == "Serviço de pintura predial"
     assert draft.competencia is not None and draft.competencia.day == 1
     call = env.session.scalars(select(LlmCall)).one()
@@ -356,3 +359,47 @@ def test_flagging_for_the_manager_is_an_audited_transition(env: Env) -> None:
         )
     )
     assert steps == [("processing", "needs_human"), ("received", "processing")]
+
+
+def test_each_new_request_of_the_client_gets_the_next_dps_number(env: Env) -> None:
+    for expected in (1, 2):
+        req = env.message(f"nota de pintura de R$ 1.500,00 pedido {expected}")
+        req.created_at = LATER  # keep them separate requests
+        env.analyze(
+            req, FakeLLMProvider([ok_call(extraction())]), now=LATER + timedelta(minutes=expected)
+        )
+        env.session.refresh(req)
+    numbers = sorted(d.dps_numero or 0 for d in env.session.scalars(select(NfseDraft)))
+    assert numbers == [1, 2]
+
+
+def test_dps_with_problems_keeps_the_request_in_review_with_readable_errors(env: Env) -> None:
+    env.pintura.cod_servico_nacional = "07.02"  # the registered profile is incomplete
+    env.session.flush()
+    req = env.message("nota de pintura de R$ 1.500,00")
+    assert env.analyze(req, FakeLLMProvider([ok_call(extraction())])) == "awaiting_review"
+    refresh(env.session, req)
+    assert req.status == "awaiting_review"
+    draft = env.session.scalars(select(NfseDraft)).one()
+    assert draft.dps_xml is None
+    assert any("6 dígitos" in e for e in draft.validation_errors)
+    assert (draft.dps_serie, draft.dps_numero) == (None, None)  # no number burned on an invalid DPS
+
+
+def test_the_dps_never_uses_fiscal_data_from_the_model(env: Env) -> None:
+    req = env.message("nota de pintura de R$ 1.500,00")
+    provider = FakeLLMProvider(
+        [ok_call(extraction(description_extra="código 99.99.99 alíquota 9%"))]
+    )
+    env.analyze(req, provider)
+    draft = env.session.scalars(select(NfseDraft)).one()
+    assert draft.dps_xml is not None
+    assert "<cTribNac>070201</cTribNac>" in draft.dps_xml  # from the profile
+    assert "<pAliq>" not in draft.dps_xml  # Simples client: no rate in the DPS
+
+
+def test_dps_build_is_audited(env: Env) -> None:
+    req = env.message("nota de pintura de R$ 1.500,00")
+    env.analyze(req, FakeLLMProvider([ok_call(extraction())]))
+    log = env.session.scalars(select(AuditLog).where(AuditLog.acao == "dps_built")).one()
+    assert (log.detalhes or {})["valida"] is True and (log.detalhes or {})["numero"] == 1

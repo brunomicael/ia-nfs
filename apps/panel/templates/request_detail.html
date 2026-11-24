@@ -54,15 +54,48 @@
 
 {% if d.draft %}
 <div class="card">
-  <h2>Prévia da nota</h2>
+  <h2>Prévia da nota <span class="muted">· versão {{ d.draft.versao }}</span></h2>
   <table><tbody>
     <tr><th>Valor</th><td>{{ d.draft.valor | brl }}</td></tr>
     <tr><th>Descrição</th><td>{{ d.draft.descricao }}</td></tr>
-    <tr><th>Tomador</th><td>{{ (d.draft.tomador or {}).get("nome") or "—" }} {{ (d.draft.tomador or {}).get("documento") or "" }}</td></tr>
+    <tr><th>Tomador</th><td>{% if (d.draft.tomador or {}).get("documento") %}{{ (d.draft.tomador or {}).get("nome") or "—" }} · {{ (d.draft.tomador or {}).get("documento") }}{% else %}não identificado (fica fora da DPS){% endif %}</td></tr>
     <tr><th>Competência</th><td>{{ d.draft.competencia.strftime("%m/%Y") if d.draft.competencia else "—" }}</td></tr>
-    <tr><th>DPS</th><td>{{ "gerada" if d.draft.dps_xml else "ainda não gerada" }}</td></tr>
+    <tr><th>DPS</th><td>{% if d.draft.dps_xml %}gerada · série {{ d.draft.dps_serie }} · nº {{ d.draft.dps_numero }}{% else %}ainda não gerada{% endif %}</td></tr>
   </tbody></table>
-  {% if d.draft.validation_errors %}<div class="errors">{% for e in d.draft.validation_errors %}{{ e }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div>{% endif %}
+  {% if d.draft.validation_errors %}<div class="errors"><strong>Erros de validação da DPS</strong><br>{% for e in d.draft.validation_errors %}{{ e }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div>
+  {% elif d.draft.dps_xml %}<p style="color:var(--ok)">DPS válida pelos esquemas oficiais.</p>{% endif %}
+  {% if d.draft.dps_xml %}<details><summary>Ver DPS (XML)</summary><pre style="white-space:pre-wrap;word-break:break-all">{{ d.draft.dps_xml }}</pre></details>{% endif %}
+  {% if d.versions | length > 1 %}
+  <details><summary>Versões do rascunho ({{ d.versions | length }})</summary>
+    <table><thead><tr><th>Versão</th><th>Valor</th><th>DPS</th><th>Erros</th></tr></thead><tbody>
+    {% for v in d.versions %}<tr><td>{{ v.versao }}</td><td>{{ v.valor | brl }}</td><td>{{ "gerada" if v.dps_xml else "não gerada" }}</td><td>{{ v.validation_errors | length }}</td></tr>{% endfor %}
+    </tbody></table></details>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if d.editable %}
+<div class="card">
+  <h2>{{ "Editar rascunho" if d.draft else "Criar rascunho da nota" }}</h2>
+  <p class="muted">Código de serviço, alíquota e retenção vêm do perfil de nota cadastrado e não são editáveis aqui.
+    Cada alteração cria uma nova versão e gera a DPS novamente.</p>
+  <form method="post" action="/panel/requests/{{ r.id }}/draft">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="grid2">
+      <div><label for="valor">Valor (R$)</label><input id="valor" name="valor" value="{{ form.get('valor', '') }}" placeholder="1.500,00"></div>
+      <div><label for="profile_id">Perfil de nota</label>
+        <select id="profile_id" name="profile_id">
+          {% if not form.get("profile_id") %}<option value="">— escolha —</option>{% endif %}
+          {% for p in d.profiles %}<option value="{{ p.id }}" {% if form.get("profile_id") == p.id|string %}selected{% endif %}>{{ p.nome }}</option>{% endfor %}
+        </select></div>
+      <div><label for="tomador_nome">Nome do tomador</label><input id="tomador_nome" name="tomador_nome" value="{{ form.get('tomador_nome', '') }}"></div>
+      <div><label for="tomador_documento">CPF/CNPJ do tomador</label><input id="tomador_documento" name="tomador_documento" value="{{ form.get('tomador_documento', '') }}"></div>
+      <div><label for="competencia">Competência (MM/AAAA)</label><input id="competencia" name="competencia" value="{{ form.get('competencia', '') }}" placeholder="11/2026"></div>
+    </div>
+    <label for="descricao">Descrição do serviço</label>
+    <textarea id="descricao" name="descricao" rows="3">{{ form.get("descricao", "") }}</textarea>
+    <p><button type="submit">Salvar rascunho</button></p>
+  </form>
 </div>
 {% endif %}
 

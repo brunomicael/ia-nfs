@@ -39,3 +39,6 @@ TRANSITIONS: dict[str, frozenset[str]] = {
     SENT: frozenset(),
     CANCELLED: frozenset(),
 }
+
+# States in which the draft may still be corrected by the manager/operator.
+EDITABLE_DRAFT_STATES = frozenset({AWAITING_INFO, AWAITING_REVIEW, EMISSION_ERROR})

@@ -52,8 +52,8 @@ Estas regras valem para todo o código. Se uma tarefa parecer exigir quebrá-las
 | F2 | Identificação automática do cliente pelo telefone | ✅ etapa 3 |
 | F3 | Interpretação da solicitação com IA (intenção + campos) | ✅ etapa 4 (precisão do modelo real ainda a medir com `tests/manual/eval_intents.py`) |
 | F4 | Cadastro de clientes e modelos fiscais (painel) | ✅ etapa 2 |
-| F5 | Preparação e validação da DPS (XML + XSD) | — etapa 6 |
-| F6 | Fila de revisão do gestor (painel) — editar, aprovar, rejeitar | ✅ etapa 5 (fila, detalhe, aprovar/rejeitar/cancelar; editar rascunho e DPS: etapa 6) |
+| F5 | Preparação e validação da DPS (XML + XSD) | ✅ etapa 6 (DPS 1.01 não assinada, validada offline contra os XSDs oficiais) |
+| F6 | Fila de revisão do gestor (painel) — editar, aprovar, rejeitar | ✅ etapas 5 e 6 (fila, detalhe, editar rascunho com versões, aprovar/rejeitar/cancelar) |
 | F7 | Emissão da NFS-e em Produção Restrita após aprovação | — etapa 7 |
 | F8 | Geração do DANFSe (PDF) via gerador oficial | — etapa 8 |
 | F9 | Envio ao cliente pelo WhatsApp **somente** por ação do gestor | — etapa 9 |
@@ -138,7 +138,7 @@ Meta Cloud API ──► POST /webhooks/whatsapp ──► valida assinatura, de
 
 Containers do `docker-compose.yml`: `api`, `worker`, `postgres`, `redis` (**existem hoje**); `danfse` (etapa 8) e `rtc-simples` (etapa 6b) ainda não existem.
 
-Estado do pipeline do worker: os passos 1 a 4 estão implementados (identificação do cliente, contexto, LLM com saída estruturada e regras de negócio); o 5 é a etapa 6, o 5b a etapa 6b, o 6 passa a ser `awaiting_review` já na etapa 4 (com rascunho **sem XML**, interino até a etapa 6) e o 7 é opcional.
+Estado do pipeline do worker: os passos 1 a 4 estão implementados (identificação do cliente, contexto, LLM com saída estruturada e regras de negócio); o 5 (montar DPS e validar XSD) está implementado na etapa 6, o 5b é a etapa 6b, o 6 (`awaiting_review`) acontece já na análise, com o rascunho e a DPS prontos, e o 7 é opcional.
 
 ---
 
@@ -174,16 +174,16 @@ ia-nfs/
 │   ├── requests/            ✅ intake (identificação, criação e agrupamento), analysis (pipeline da IA), amounts, documents, profiles, decision
 │   ├── ai_settings/         ✅ service (chave/modelos/limites/alertas), usage (consumo mensal)
 │   ├── review/              ✅ service (fila, detalhe, linha do tempo, aprovar/rejeitar/cancelar, snapshot de aprovação)
-│   ├── nfse/                ⏳ etapas 6 e 7
+│   ├── nfse/                ✅ etapa 6: dps_input, checks, fiscal_mapping, dps_builder, numbering, xsd_validator, messages, drafts; ⏳ assinatura e cliente da API (etapa 7)
 │   ├── danfse/              ⏳ etapa 8
 │   ├── rtc/                 ⏳ etapa 6b
 │   ├── delivery/            ⏳ etapa 9: send_to_client() — único ponto de envio ao cliente
 │   └── documents/           ⏳ DocumentStorage
 ├── database/
 │   ├── base.py, session.py  ✅
-│   ├── models/tables.py     ✅ 16 tabelas
-│   └── migrations/versions/ ✅ 0001–0003
-├── resources/nfse/xsd/      ⏳ XSDs oficiais (etapa 6)
+│   ├── models/tables.py     ✅ 17 tabelas
+│   └── migrations/versions/ ✅ 0001–0004
+├── resources/nfse/xsd/      ✅ XSDs oficiais 1.01 fixados (README com origem/hash, MANIFEST.sha256)
 ├── government/              ⏳ submodules da Receita (etapas 6b e 8)
 ├── scripts/                 ✅ bootstrap_office.py, seed.py, check.sh
 └── tests/
@@ -191,6 +191,7 @@ ia-nfs/
     ├── integration/         ✅
     ├── fixtures/whatsapp/   ✅ payloads da Cloud API
     ├── fixtures/messages/   ✅ suíte F3 (33 mensagens com resultado esperado)
+    ├── fixtures/nfse/       ✅ DPS de referência (escrita à mão) usada como arquivo dourado
     └── manual/              ✅ eval_intents.py (avaliação do modelo real); ⏳ testes em Produção Restrita
 ```
 
@@ -213,7 +214,8 @@ Todas as tabelas têm `id` (UUID), `tenant_id`, `created_at`, `updated_at` (UTC)
 | `conversations` | client_id (nullable), telefone, ultima_mensagem_em |
 | `messages` | conversation_id, wa_message_id (unique), direcao (`in`/`out`), tipo, conteudo, payload_bruto, delivery_status (`sent`/`delivered`/`read`/`failed`, só mensagens de saída), delivery_status_at |
 | `service_requests` | client_id, message_ids[], intent, extracted (json), confidence, status, missing_fields[], review_notes |
-| `nfse_drafts` | request_id, profile_id, valor, descricao, tomador (json), competencia, dps_xml, validation_errors[], versao |
+| `nfse_drafts` | request_id, profile_id, valor, descricao, tomador (json), competencia, dps_xml, validation_errors[], versao, dps_serie, dps_numero (alocados uma vez por pedido) |
+| `dps_sequences` | client_id, serie, ultimo_numero (único por cliente e série; alocação com trava) |
 | `tax_calculations` | request_id, draft_versao, calculadora (`rtc-simples`), versao_app, versao_base, data_referencia, request_payload, response_payload, status (`ok` / `erro` / `indisponivel`), alertas[] |
 | `documents` | request_id, tipo (`dps_xml`, `nfse_xml`, `danfse_pdf`), caminho, sha256, chave_acesso, origem |
 | `approvals` | request_id, user_id, acao (`approve_emission`, `approve_send`, `reject`), payload_snapshot, usado (bool) |
@@ -336,6 +338,7 @@ Recomendação do sistema: cada escritório (tenant) usa **a sua própria chave 
 - Numeração da DPS (série/número) controlada pelo sistema por cliente, com lock para evitar duplicidade.
 - Rejeição da API: gravar códigos/mensagens, status `emission_error`, voltar para a fila do gestor com o erro legível.
 - Idempotência: nunca reenviar uma DPS sem antes consultar se já foi autorizada.
+- **Implementado (etapa 6):** `modules/nfse` monta a DPS (leiaute **1.01**, sem assinatura, `tpAmb=2`, sem grupo IBS/CBS) só a partir de cliente + perfil + rascunho (`DpsInput`; nada da IA). `Id` de 45 caracteres = `DPS`+município+tipo de inscrição+CNPJ+série(5)+número(15); a numeração é por cliente e série, com trava (`dps_sequences`), e fica estável nas edições do mesmo pedido. Validação offline com `lxml` contra `resources/nfse/xsd/1.01/` (cópia sem alteração do pacote `nfse-esquemas_xsd-v1-01-20260209.zip`); **um único padrão do XSD oficial (`TSSerieDPS`, que usa `^`/`$` literais) é corrigido em memória**, e o carregamento falha se o texto original mudar. Erros em português por campo (`messages.py`). O mapeamento fiscal (`fiscal_mapping.py`: `opSimpNac`, `regApTribSN`, `tpRetISSQN`, `pAliq` omitida para optantes do Simples) são **suposições sobre regras que só a API Sefin aplica**: confirmar no teste manual em Produção Restrita da etapa 7; uma rejeição ajusta só esse módulo.
 
 ### 9.3. Calculadora RTC – Simples Nacional (Receita Federal) — prévia informativa
 Código aberto publicado pela Receita no GitHub (Portaria Cotec nº 342/2026, licença MIT): API REST que calcula CBS e IBS das operações de optantes do Simples Nacional (NFS-e, NF-e, NFC-e) e consulta atividades vigentes por data e anexo.
@@ -395,7 +398,7 @@ cancelled  (a partir de qualquer estado não final, pelo gestor)
 ```
 
 - **Máquina de estados implementada (etapa 5):** `core/workflow` define as transições acima; toda mudança de status usa `transition()` (auditada, inclusive as recusadas, com trava de linha) e um teste impede gravar `status` fora de `core/workflow`. `needs_human` só sai por cancelamento; `awaiting_info → awaiting_review` está reservada à etapa 6; os estados de emissão existem na tabela e só são usados na etapa 7.
-- Origem dos estados hoje: o recebimento cria a solicitação direto em `received` (cliente autorizado) ou `needs_human` (remetente desconhecido, contato não autorizado, cliente inativo, mídia). Os demais estados só passam a existir com a etapa 4 em diante; a etapa 4 deixa o pedido completo em `awaiting_review` **com rascunho sem XML** (interino até a etapa 6; a aprovação só é habilitada com DPS válida).
+- Origem dos estados hoje: o recebimento cria a solicitação direto em `received` (cliente autorizado) ou `needs_human` (remetente desconhecido, contato não autorizado, cliente inativo, mídia). Os demais estados só passam a existir com a etapa 4 em diante; a análise deixa o pedido completo em `awaiting_review` com o rascunho e a DPS já gerada e validada (etapa 6); a aprovação só é habilitada com DPS válida e sem erros.
 - Transições implementadas numa máquina de estados central (`core/workflow`). Transição inválida = exceção + auditoria.
 - `awaiting_info`: o sistema **não** pergunta ao cliente. O painel mostra os campos faltantes e sugere um texto de pergunta; o gestor edita e envia (mesmo caminho `send_to_client`, com aprovação do tipo `approve_send`).
 
@@ -427,8 +430,9 @@ Estado: ✅ implementado · ⏳ planejado (etapa).
 | ✅ | GET/POST | `/panel/clients/...` | gestor | Telas de cadastros (clientes, contatos, perfis) |
 | ✅ | GET | `/health` | infra | Saúde: banco, Redis, escritório; DANFSe e RTC como `not_configured` até existirem |
 | ✅ | GET | `/panel/queue` | gestor/operador | Fila de revisão (ordem por antiguidade; filtros por status e cliente) |
-| ✅ | GET | `/panel/requests/{id}` | gestor/operador | Detalhe: mensagens, extração da IA, rascunho, erros, linha do tempo (XML: etapa 6) |
-| ⏳ 6 | PATCH | `/requests/{id}/draft` | gestor/operador | Editar rascunho (revalida XSD) |
+| ✅ | GET | `/panel/requests/{id}` | gestor/operador | Detalhe: mensagens, extração da IA, rascunho, DPS (XML), erros de validação, versões, linha do tempo |
+| ✅ | PATCH | `/requests/{id}/draft` | gestor/operador | Editar rascunho (nova versão; regenera e revalida a DPS) |
+| ✅ | POST | `/panel/requests/{id}/draft` | gestor/operador | Formulário de edição do rascunho (aceita `1.500,00`) |
 | ✅ | POST | `/requests/{id}/approve` | gestor | Aprovar emissão (exige DPS válida; só registra a aprovação, a emissão é a etapa 7) |
 | ✅ | POST | `/requests/{id}/reject` | gestor | Rejeitar com motivo |
 | ⏳ 9 | POST | `/requests/{id}/send` | gestor | Enviar ao cliente (texto editável + anexos) |
@@ -470,9 +474,9 @@ Estado: ✅ implementado · ⏳ planejado (etapa).
 - [x] Script `scripts/seed.py` cria 1 escritório, 1 gestor, 5 clientes e perfis de teste.
 
 ### F5 — DPS
-- [ ] DPS montada a partir de cliente + perfil + valores extraídos.
-- [ ] XML validado contra o XSD oficial; erros exibidos de forma legível no painel.
-- [ ] Rascunho editado pelo gestor é revalidado antes de permitir aprovação.
+- [x] DPS montada a partir de cliente + perfil + valores extraídos.
+- [x] XML validado contra o XSD oficial; erros exibidos de forma legível no painel.
+- [x] Rascunho editado pelo gestor é revalidado antes de permitir aprovação.
 
 ### F6 — Fila de revisão
 - [x] Fila ordenada por antiguidade, com filtros por status e cliente.
@@ -518,7 +522,7 @@ Implementar em etapas pequenas, com testes passando ao fim de cada uma. Não ava
 3. ✅ **WhatsApp entrada** (concluída em 2026-11-24; arquivada em `openspec/changes/archive/2026-11-24-etapa-3-whatsapp-entrada`) — webhook, assinatura, dedup, gravação de mensagens, identificação do cliente, enfileiramento. Testar com payloads de exemplo da Meta em fixtures.
 4. ✅ **IA** (concluída em 2026-11-24; arquivada em `openspec/changes/archive/2026-11-24-etapa-4-ia`) — `CredentialStore`, `LLMProvider` com `AnthropicProvider` (structured outputs), tela de configuração da chave do escritório, `llm_calls`, escalonamento Haiku → Sonnet, prompt, schema de saída, casamento com perfis, parser de valor, agrupamento de mensagens, suíte de fixtures da F3.
 5. ✅ **Workflow + fila de revisão** (concluída em 2026-11-24; arquivada em `openspec/changes/archive/2026-11-24-etapa-5-workflow-fila`) — máquina de estados, telas de fila e detalhe, aprovar/rejeitar/cancelar.
-6. **DPS** — builder, XSDs oficiais, validação, edição de rascunho no painel.
+6. ✅ **DPS** (implementada em 2026-11-24; mudança `etapa-6-dps` aguardando arquivamento) — builder, XSDs oficiais, validação, edição de rascunho no painel.
 6b. **Prévia RTC Simples** — submodule fixado, script de build da base offline, container `rtc-simples`, `RtcCalculator`, tabela `tax_calculations`, bloco na tela de revisão, testes de regressão.
 7. **Emissão** — reaproveita o `CredentialStore` (criado na etapa 4) para o certificado A1, assinatura, cliente mTLS, tratamento de respostas, idempotência. Testes com respx; teste real manual em Produção Restrita.
 8. **DANFSe** — container, cliente HTTP, armazenamento do PDF.
@@ -535,25 +539,26 @@ Portão de qualidade local: `scripts/check.sh` (ruff + mypy + pytest). Setup: `R
 
 **Estado atual do código** (verificado em 2026-11-24):
 - Config: `core/config.py` (`Settings`, `get_settings()`); segredos são `SecretStr` (inclui `database_url`, `session_secret`); `safe_summary()` para logs.
-- Banco: `database/base.py` (mixin `StandardColumns`, `check_in`), `database/models/tables.py` (16 tabelas), migrações `0001`–`0003` em `database/migrations/versions/` (Alembic; `alembic.ini` na raiz). `database/session.py` tem `get_session` (dependência FastAPI).
+- Banco: `database/base.py` (mixin `StandardColumns`, `check_in`), `database/models/tables.py` (17 tabelas), migrações `0001`–`0004` em `database/migrations/versions/` (Alembic; `alembic.ini` na raiz). `database/session.py` tem `get_session` (dependência FastAPI).
 - Segurança: `core/security/` (Argon2 em `passwords.py`, CSRF, dependências `current_user`/`require_gestor`/`verify_csrf`); sessão por cookie assinado (`AppSessionMiddleware` em `apps/api/main.py`). Auditoria: `core/audit.record()`.
 - Cadastros: `modules/clients/` (`validation.py` CNPJ/UF/IBGE/alíquota, `phone.py` E.164, `schemas.py`, `service.py` com isolamento por tenant, 404/409 e auditoria). API JSON em `apps/api/routers/clients.py`; painel Jinja2 em `apps/panel/` (rotas `auth.py`, `clients.py`, templates, `static/` com htmx local).
 - API: `apps/api/main.py` + `routers/health.py`, `session.py`, `clients.py`, `whatsapp.py`; worker RQ em `apps/worker/main.py` e jobs em `apps/worker/jobs.py`.
 - WhatsApp entrada: `modules/whatsapp/` (`signature.py`, `parser.py` puro, `ingestion.py`, `queue.py` com `JobQueue`/`FakeJobQueue`, `dedup.py`); `modules/requests/intake.py` identifica o cliente (telefone do remetente, tolerante ao 9º dígito via `phone_variants`) e cria a `service_request` (`received` ou `needs_human`). A requisição só grava e enfileira; o worker processa. **Não existe cliente de envio do WhatsApp** (um teste garante); fixtures em `tests/fixtures/whatsapp/`. Hoje uma solicitação por mensagem (o agrupamento em sequência entra na etapa 4).
-- IA (etapa 4): `core/ai/provider.py` (`LLMProvider`; `AnthropicProvider` com `messages.parse(output_format=Extraction)`, `effort`, **sem** parâmetros de amostragem; `FakeLLMProvider` nos testes), `core/ai/calls.py` (registra `llm_calls` + auditoria ator `llm`; escalonamento primário → secundário em no máximo 2 chamadas), `core/ai/tools.py` (`ToolRouter`: só as 5 ferramentas permitidas), `modules/requests/analysis.py` (pipeline: tomada atômica, chave/limite, contexto mínimo com CPF/CNPJ mascarados, decisão, rascunho sem XML). Regras determinísticas: `amounts.py` (parser de R$; divergência → `needs_human`), `profiles.py` (perfil só entre os cadastrados do cliente), `decision.py` (tabela de decisão pura), `documents.py` (documento do tomador por código). Agrupamento: mensagens do mesmo cliente dentro de `AI_GROUP_WINDOW_SECONDS` entram na mesma solicitação `received`; a análise roda como job atrasado (RQ com scheduler) após o silêncio.
+- IA (etapa 4): `core/ai/provider.py` (`LLMProvider`; `AnthropicProvider` com `messages.parse(output_format=Extraction)`, `effort`, **sem** parâmetros de amostragem; `FakeLLMProvider` nos testes), `core/ai/calls.py` (registra `llm_calls` + auditoria ator `llm`; escalonamento primário → secundário em no máximo 2 chamadas), `core/ai/tools.py` (`ToolRouter`: só as 5 ferramentas permitidas), `modules/requests/analysis.py` (pipeline: tomada atômica, chave/limite, contexto mínimo com CPF/CNPJ mascarados, decisão, rascunho com DPS). Regras determinísticas: `amounts.py` (parser de R$; divergência → `needs_human`), `profiles.py` (perfil só entre os cadastrados do cliente), `decision.py` (tabela de decisão pura), `documents.py` (documento do tomador por código). Agrupamento: mensagens do mesmo cliente dentro de `AI_GROUP_WINDOW_SECONDS` entram na mesma solicitação `received`; a análise roda como job atrasado (RQ com scheduler) após o silêncio.
 - Revisão (etapa 5): `core/workflow/machine.py::transition()` é o único escritor de `service_requests.status` (auditoria `state_transition`, inválidas com `resultado="invalid_transition"`); `modules/review/service.py` (`list_queue`, `get_detail`, `approve`, `reject`, `cancel`, `can_approve`, `suggest_question`, `build_snapshot`/`approval_still_valid`). Aprovar exige DPS presente e sem erros (hoje sempre bloqueado: DPS é a etapa 6); rejeitar exige motivo; cancelar vale para todo estado não final. Os handlers HTTP **retornam** 409 (não levantam) para que a auditoria da recusa seja confirmada. Telas: `apps/panel/queue.py` (`/panel/queue`, `/panel/requests/{id}`).
-- Resultado da análise: `service_requests.intent/extracted/confidence/missing_fields/status/review_notes`; pedido completo → `awaiting_review` + `nfse_drafts` (versão 1, `valor` Decimal, `dps_xml` nulo, `validation_errors=["DPS ainda não gerada"]`); sem valor → `awaiting_info`; fora do escopo, baixa confiança, divergência de valor, serviço sem perfil, IA não configurada, erro/limite da API → `needs_human`. Áudio e mídia seguem `needs_human` (`SpeechToText` só declarado).
+- DPS (etapa 6): a ferramenta `prepare_nfse_draft` gera e valida a DPS logo após a IA; `modules/nfse/drafts.py` tem `refresh_dps` e `edit_draft` (cada edição cria uma **nova versão** do rascunho, mantém a numeração, audita `draft_edited` sem documentos e, com DPS válida, leva `awaiting_info`/`emission_error` a `awaiting_review`). Campos editáveis: valor, descrição, tomador (nome/documento), competência e perfil (só do cliente); código de serviço, alíquota e retenção vêm do perfil. Sem número queimado: o número só é alocado quando a DPS passa nas checagens. DPS com erro mantém `awaiting_review` com a aprovação bloqueada.
+- Resultado da análise: `service_requests.intent/extracted/confidence/missing_fields/status/review_notes`; pedido completo → `awaiting_review` + `nfse_drafts` (versão 1, `valor` Decimal, DPS gerada e validada na etapa 6); sem valor → `awaiting_info`; fora do escopo, baixa confiança, divergência de valor, serviço sem perfil, IA não configurada, erro/limite da API → `needs_human`. Áudio e mídia seguem `needs_human` (`SpeechToText` só declarado).
 - Convenções do código: e-mails de usuário em minúsculas; CNPJ sem máscara; alíquota de ISS em percentual (0–5, `Decimal`); telefone único por escritório; clientes/perfis são desativados, não apagados.
 - Escritório único: `core/tenancy.py` (`get_office`), `scripts/bootstrap_office.py` (`bootstrap_office`, roda no start do container `api`; variáveis `OFFICE_*`); `/health` informa `office` (`ok`/`not_configured`); o painel mostra o nome do escritório.
 - Dev: `SEED_PASSWORD=... [SEED_CONTACT_PHONE=...] uv run python -m scripts.seed` (só `APP_ENV=dev`) reutiliza o bootstrap e cria operador demo, 5 clientes, contatos e perfis; `SEED_CONTACT_PHONE` vira o contato autorizado do primeiro cliente (teste real via WhatsApp).
 - Testes: `tests/unit` (sem serviços) e `tests/integration` (PostgreSQL/Redis do Compose; `docker compose up -d postgres redis`; fixtures `engine`, `session`, `app_client`).
 - Specs vigentes em `openspec/specs/` (13): `ai-extraction`, `ai-settings`, `app-configuration`, `client-registry`, `credential-store`, `data-persistence`, `health-monitoring`, `inbound-processing`, `office-setup`, `panel-authentication`, `request-workflow`, `review-queue`, `whatsapp-webhook`.
-- Qualidade: `scripts/check.sh` roda ruff, mypy (estrito em `core`, `modules`, `database`) e pytest; 544 testes passando em 2026-11-24 (inclui a suíte F3 de 33 mensagens e workers RQ reais).
+- Qualidade: `scripts/check.sh` roda ruff, mypy (estrito em `core`, `modules`, `database`) e pytest; 725 testes passando em 2026-11-24 (inclui a suíte F3 de 33 mensagens e workers RQ reais).
 - Comandos: `uv sync`, `scripts/check.sh`, `uv run alembic upgrade head`, `docker compose up -d --build`.
 - O que já funciona de ponta a ponta: login do gestor → cadastro de clientes/contatos/perfis → chave da IA do escritório no painel → mensagem assinada no webhook → mensagem gravada sem duplicar → solicitação analisada pela IA → `awaiting_review`/`awaiting_info`/`needs_human` no banco (ainda sem tela de fila). Nada é enviado ao cliente. **Ainda não verificado:** o caminho com a chave real da Anthropic (sem chave de desenvolvimento no ambiente de teste); os testes usam provedor falso e a recusa de chave inválida foi confirmada contra a API real.
 - Todo trabalho novo segue o ciclo OpenSpec acima; ao concluir uma etapa, atualizar esta seção e o status.
 
-**Status:** etapas 1 a 5 concluídas e arquivadas; ajuste de escritório único aplicado (arquivado em `openspec/changes/archive/2026-11-24-mvp-escritorio-unico`) · próxima: etapa 6 (DPS).
+**Status:** etapas 1 a 5 arquivadas, etapa 6 implementada (aguardando `/opsx:archive etapa-6-dps`); ajuste de escritório único aplicado (arquivado em `openspec/changes/archive/2026-11-24-mvp-escritorio-unico`) · próxima: etapa 6b (prévia CBS/IBS) ou 7 (emissão).
 
 ## 15. Convenções
 
@@ -605,7 +610,7 @@ OFFICE_GESTOR_PASSWORD=          # se vazio, uma senha aleatória é gerada e ex
 
 NFSE_AMBIENTE=producao_restrita  # qualquer outro valor bloqueia a inicialização no MVP
 NFSE_BASE_URL=                   # URL da Produção Restrita conforme manual vigente
-NFSE_XSD_VERSION=
+NFSE_XSD_VERSION=1.01            # versão dos XSDs em resources/nfse/xsd/ (ver README da pasta)
 CERTS_DIR=/run/secrets/certs
 
 DANFSE_URL=                      # etapa 8: http://danfse:8080

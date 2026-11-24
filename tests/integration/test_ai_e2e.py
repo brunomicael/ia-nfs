@@ -127,7 +127,7 @@ def test_message_to_review_through_real_rq_workers(engine: Engine, worker_env: W
         req = s.scalars(select(ServiceRequest)).one()
         assert (req.status, req.intent) == ("awaiting_review", "emitir_nota_fiscal")
         draft = s.scalars(select(NfseDraft)).one()
-        assert draft.valor == Decimal("1500.00") and draft.dps_xml is None
+        assert draft.valor == Decimal("1500.00") and draft.dps_xml and not draft.validation_errors
     assert len(provider.calls) == 1
 
 

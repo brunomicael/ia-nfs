@@ -9,11 +9,14 @@ from sqlalchemy.orm import Session
 from starlette.responses import Response
 
 from apps.panel.common import STATUS_LABELS, render
+from core.config import Settings, get_settings
 from core.security.deps import current_user, require_gestor, verify_csrf
 from core.workflow.machine import InvalidTransitionError
 from database.models import User
 from database.session import get_session
 from modules.clients import service as clients
+from modules.nfse.drafts import DraftEditError, DraftNotEditableError, edit_draft
+from modules.requests.amounts import parse_money_input
 from modules.review import service
 
 router = APIRouter(prefix="/panel", dependencies=[Depends(current_user), Depends(verify_csrf)])
@@ -22,6 +25,7 @@ AnyUser = Annotated[User, Depends(current_user)]
 Gestor = Annotated[User, Depends(require_gestor)]
 
 NOTICES = {
+    "draft": "Rascunho atualizado e DPS regenerada.",
     "approved": "Emissão aprovada. A transmissão da nota acontece em etapa posterior.",
     "rejected": "Solicitação rejeitada.",
     "cancelled": "Solicitação cancelada.",
@@ -58,6 +62,20 @@ def queue(
     )
 
 
+def _form_values(detail: service.RequestDetail) -> dict[str, str]:
+    """Current draft values, shown in the edit form."""
+    draft = detail.draft
+    tomador = (draft.tomador if draft else None) or {}
+    return {
+        "valor": f"{draft.valor:.2f}".replace(".", ",") if draft and draft.valor else "",
+        "descricao": (draft.descricao if draft else "") or "",
+        "tomador_nome": tomador.get("nome") or "",
+        "tomador_documento": tomador.get("documento") or "",
+        "competencia": draft.competencia.strftime("%m/%Y") if draft and draft.competencia else "",
+        "profile_id": str(draft.profile_id) if draft and draft.profile_id else "",
+    }
+
+
 def _detail_page(
     request: Request,
     db: Session,
@@ -68,11 +86,12 @@ def _detail_page(
     error: str | None = None,
     notice: str | None = None,
     reason: str = "",
+    form: dict[str, str] | None = None,
 ) -> Response:
     detail = service.get_detail(db, user, request_id)
     return render(
         request, "request_detail.html", status_code=status_code, user=user, d=detail,
-        error=error, notice=notice, reason=reason,
+        error=error, notice=notice, reason=reason, form=form or _form_values(detail),
     )  # fmt: skip
 
 
@@ -115,3 +134,55 @@ async def cancel(request: Request, request_id: uuid.UUID, db: Db, user: Gestor) 
     except InvalidTransitionError as exc:
         return _detail_page(request, db, user, request_id, status_code=409, error=str(exc))
     return RedirectResponse("/panel/queue?done=cancelled", status_code=303)
+
+
+def _competence(raw: str) -> str:
+    """``MM/AAAA`` or ``AAAA-MM`` -> ``AAAA-MM``; anything else is left for validation."""
+    text = raw.strip()
+    if len(text) == 7 and text[2] == "/":
+        return f"{text[3:]}-{text[:2]}"
+    return text
+
+
+@router.post("/requests/{request_id}/draft")
+async def edit(
+    request: Request,
+    request_id: uuid.UUID,
+    db: Db,
+    user: AnyUser,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> Response:
+    form = await request.form()
+    values = {k: str(v) for k, v in form.items() if k != "csrf_token"}
+    current = _form_values(service.get_detail(db, user, request_id))
+    changes: dict[str, str | None] = {}
+    if values.get("valor", "").strip() and parse_money_input(values["valor"]) != parse_money_input(
+        current["valor"]
+    ):
+        changes["valor"] = parse_money_input(values["valor"])
+    for field in ("descricao", "tomador_nome", "tomador_documento"):
+        if field in values and values[field].strip() != current[field].strip():
+            changes[field] = values[field].strip()
+    if values.get("competencia", "").strip() and _competence(values["competencia"]) != _competence(
+        current["competencia"]
+    ):
+        changes["competencia"] = _competence(values["competencia"])
+    if values.get("profile_id") and values["profile_id"] != current["profile_id"]:
+        changes["profile_id"] = values["profile_id"]
+    detail = service.get_detail(db, user, request_id)
+    if not changes and detail.draft is not None and detail.draft.validation_errors:
+        # nothing typed, but the DPS has errors (or is missing): saving again regenerates it
+        changes["descricao"] = values.get("descricao", current["descricao"]).strip()
+    try:
+        if not changes:
+            raise DraftEditError("Nenhuma alteração para salvar")
+        edit_draft(db, user, request_id, dict(changes), xsd_version=settings.nfse_xsd_version)
+    except DraftEditError as exc:
+        return _detail_page(
+            request, db, user, request_id, status_code=422, error=str(exc), form=values
+        )
+    except DraftNotEditableError as exc:
+        return _detail_page(
+            request, db, user, request_id, status_code=409, error=str(exc), form=values
+        )
+    return RedirectResponse(f"/panel/requests/{request_id}?done=draft", status_code=303)

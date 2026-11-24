@@ -20,6 +20,7 @@ from core.workflow.states import (
     AWAITING_INFO,
     AWAITING_REVIEW,
     CANCELLED,
+    EDITABLE_DRAFT_STATES,
     FINAL,
     NEEDS_HUMAN,
     REJECTED,
@@ -187,6 +188,9 @@ class RequestDetail:
     can_reject: bool
     can_cancel: bool
     suggested_question: str | None
+    versions: list[NfseDraft] = field(default_factory=list)
+    editable: bool = False
+    profiles: list[InvoiceProfile] = field(default_factory=list)
     extracted: dict[str, Any] = field(default_factory=dict)
 
 
@@ -293,6 +297,28 @@ def get_detail(session: Session, user: User, request_id: uuid.UUID) -> RequestDe
     profile = session.get(InvoiceProfile, uuid.UUID(profile_id)) if profile_id else None
     ok, reason = can_approve(request.status, draft)
     targets = allowed_targets(request.status)
+    versions = list(
+        session.scalars(
+            select(NfseDraft)
+            .where(NfseDraft.request_id == request.id, NfseDraft.tenant_id == request.tenant_id)
+            .order_by(NfseDraft.versao.desc())
+        )
+    )
+    profiles = (
+        list(
+            session.scalars(
+                select(InvoiceProfile)
+                .where(
+                    InvoiceProfile.client_id == request.client_id,
+                    InvoiceProfile.tenant_id == request.tenant_id,
+                    InvoiceProfile.ativo.is_(True),
+                )
+                .order_by(InvoiceProfile.nome)
+            )
+        )
+        if request.client_id
+        else []
+    )
     return RequestDetail(
         request=request,
         client=client,
@@ -308,6 +334,9 @@ def get_detail(session: Session, user: User, request_id: uuid.UUID) -> RequestDe
             suggest_question(request.missing_fields) if request.status == "awaiting_info" else None
         ),
         extracted=request.extracted or {},
+        versions=versions,
+        editable=request.status in EDITABLE_DRAFT_STATES,
+        profiles=profiles,
     )
 
 

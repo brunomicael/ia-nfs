@@ -5,18 +5,22 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
+from core.config import Settings, get_settings
 from core.security.deps import current_user, require_gestor, verify_csrf
 from core.workflow.machine import InvalidTransitionError
 from database.models import User
 from database.session import get_session
+from modules.nfse.drafts import DraftEditError, DraftNotEditableError, edit_draft
 from modules.review import service
 
 router = APIRouter(prefix="/requests", dependencies=[Depends(current_user), Depends(verify_csrf)])
 Gestor = Annotated[User, Depends(require_gestor)]
 Db = Annotated[Session, Depends(get_session)]
+AnyUser = Annotated[User, Depends(current_user)]
+Config = Annotated[Settings, Depends(get_settings)]
 
 
 class ReasonIn(BaseModel):
@@ -65,3 +69,39 @@ def cancel(request_id: uuid.UUID, body: ReasonIn, db: Db, user: Gestor) -> JSONR
     except InvalidTransitionError as exc:
         return _conflict(str(exc))
     return JSONResponse({"id": str(request_id), "status": "cancelled"})
+
+
+class DraftEditIn(BaseModel):
+    """Only what the manager/operator may change; fiscal data comes from the registered profile."""
+
+    model_config = ConfigDict(extra="forbid")
+    valor: str | None = None  # decimal string with a dot, e.g. "1500.00"
+    descricao: str | None = None
+    tomador_nome: str | None = None
+    tomador_documento: str | None = None
+    competencia: str | None = None  # YYYY-MM
+    profile_id: str | None = None
+
+
+@router.patch("/{request_id}/draft")
+def patch_draft(
+    request_id: uuid.UUID, body: DraftEditIn, db: Db, user: AnyUser, settings: Config
+) -> JSONResponse:
+    changes = {name: getattr(body, name) for name in body.model_fields_set}
+    try:
+        result = edit_draft(db, user, request_id, changes, xsd_version=settings.nfse_xsd_version)
+    except service.RequestNotFoundError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=404)
+    except DraftNotEditableError as exc:
+        return _conflict(str(exc))
+    except DraftEditError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=422)
+    return JSONResponse(
+        {
+            "versao": result.draft.versao,
+            "valida": result.valid,
+            "erros": result.errors,
+            "dps_gerada": bool(result.draft.dps_xml),
+            "status": result.status,
+        }
+    )

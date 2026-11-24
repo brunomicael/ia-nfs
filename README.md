@@ -63,6 +63,23 @@ curl -i -H "Content-Type: application/json" -H "X-Hub-Signature-256: $SIG" --dat
 A solicitação aparece em `service_requests` (o painel da fila chega na etapa 5). Reenviar o mesmo evento
 não duplica nada.
 
+## DPS e edição do rascunho (etapa 6)
+
+- A **DPS** (leiaute 1.01 da NFS-e Nacional, sem assinatura, ambiente de homologação) é gerada logo após a
+  análise da IA, **somente** a partir do cliente (prestador), do perfil de nota (código de serviço, NBS,
+  retenção, alíquota) e do rascunho. É validada offline contra os XSDs oficiais fixados em
+  `resources/nfse/xsd/1.01/` (origem, data e hash no `README.md` da pasta; `MANIFEST.sha256` impede edição
+  acidental). Os erros aparecem em português, por campo, no detalhe da solicitação.
+- **Edição do rascunho** (`PATCH /requests/{id}/draft` e formulário no detalhe; gestor e operador): valor,
+  descrição, tomador (nome/documento), competência (`MM/AAAA`) e perfil do próprio cliente. Cada edição cria
+  uma nova versão, mantém o número da DPS e regenera a validação. Com DPS válida, `awaiting_info` e
+  `emission_error` voltam a `awaiting_review` e o botão **Aprovar** é habilitado.
+- Numeração por cliente e série (`dps_sequences`), alocada com trava só quando a DPS passa nas checagens.
+- Ajuste conhecido: o padrão de `serie` do XSD oficial usa `^`/`$` literais e rejeitaria qualquer série; o
+  validador o corrige **em memória** (ver `resources/nfse/xsd/README.md`).
+- Atenção: regras fiscais aplicadas só pela API Sefin (ex.: omitir a alíquota de ISS para optantes do Simples)
+  estão em `modules/nfse/fiscal_mapping.py` como suposições a confirmar no teste real da etapa 7.
+
 ## Fila de revisão e workflow (etapa 5)
 
 - **Fila:** `/panel/queue` (gestor e operador) lista as solicitações da mais antiga para a mais recente, com

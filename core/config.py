@@ -47,7 +47,7 @@ class Settings(BaseSettings):
 
     nfse_ambiente: str = ALLOWED_NFSE_AMBIENTE
     nfse_base_url: str = ""
-    nfse_xsd_version: str = ""
+    nfse_xsd_version: str = "1.01"
     certs_dir: str = "/run/secrets/certs"
 
     danfse_url: str = ""
@@ -64,6 +64,17 @@ class Settings(BaseSettings):
                 f"NFSE_AMBIENTE must be '{ALLOWED_NFSE_AMBIENTE}' in the MVP (got '{value}')"
             )
         return value
+
+    @field_validator("nfse_xsd_version", mode="before")
+    @classmethod
+    def _xsd_version_available(cls, value: object) -> str:
+        from pathlib import Path
+
+        version = str(value or "").strip() or "1.01"
+        root = Path(__file__).resolve().parents[1] / "resources" / "nfse" / "xsd" / version
+        if not root.is_dir():
+            raise ValueError(f"NFSE_XSD_VERSION '{version}' não existe em resources/nfse/xsd/")
+        return version
 
     @field_validator("office_cnpj")
     @classmethod

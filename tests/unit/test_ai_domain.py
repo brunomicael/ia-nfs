@@ -263,3 +263,21 @@ def test_router_refuses_unknown_tools(name: str) -> None:
     router = ToolRouter(cast(Any, None), uuid.uuid4())
     with pytest.raises(UnknownToolError):
         router.call(name)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("1.500,00", "1500.00"),
+        ("R$ 1.500,00", "1500.00"),
+        ("1500,5", "1500.5"),
+        ("1500", "1500"),
+        ("1500.00", "1500.00"),
+        (" 2.350,75 ", "2350.75"),
+        ("", ""),
+    ],
+)
+def test_parse_money_input_normalizes_brazilian_notation(raw: str, expected: str) -> None:
+    from modules.requests.amounts import parse_money_input
+
+    assert parse_money_input(raw) == expected

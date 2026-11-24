@@ -30,3 +30,14 @@ def parse_brl_amounts(text: str) -> set[Decimal]:
             if value is not None:
                 found.add(value)
     return found
+
+
+def parse_money_input(raw: str) -> str:
+    """Form input like ``1.500,00``, ``R$ 1500,5`` or ``1500.00`` -> a dot-decimal string.
+
+    It only normalizes the notation; the caller validates the value (positive, 2 places).
+    """
+    text = re.sub(r"(?i)r\$|\s", "", raw or "")
+    if "," in text:
+        text = text.replace(".", "").replace(",", ".")
+    return text

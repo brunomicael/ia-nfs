@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from core.workflow.machine import transition
 from core.workflow.states import NEEDS_HUMAN
 from database.models import Client, InvoiceProfile, NfseDraft, ServiceRequest
+from modules.nfse.drafts import DEFAULT_XSD_VERSION, refresh_dps
 from modules.requests.profiles import ProfileRef
 
 TOOL_NAMES = (
@@ -25,7 +26,6 @@ TOOL_NAMES = (
     "get_request_status",
     "flag_for_manager",
 )
-DPS_PENDING = "DPS ainda não gerada"
 
 
 class UnknownToolError(Exception):
@@ -33,9 +33,12 @@ class UnknownToolError(Exception):
 
 
 class ToolRouter:
-    def __init__(self, session: Session, tenant_id: uuid.UUID) -> None:
+    def __init__(
+        self, session: Session, tenant_id: uuid.UUID, xsd_version: str = DEFAULT_XSD_VERSION
+    ) -> None:
         self._session = session
         self._tenant_id = tenant_id
+        self._xsd_version = xsd_version
         self._tools: dict[str, Callable[..., Any]] = {
             "get_client_profile": self._get_client_profile,
             "get_invoice_profiles": self._get_invoice_profiles,
@@ -98,8 +101,12 @@ class ToolRouter:
         draft.descricao = descricao
         draft.tomador = tomador
         draft.competencia = competencia
-        draft.validation_errors = [DPS_PENDING]
         self._session.flush()
+        request = self._session.get(ServiceRequest, request_id)
+        if request is not None:  # builds and validates the DPS; never signs or transmits
+            refresh_dps(
+                self._session, request, draft, actor="system", xsd_version=self._xsd_version
+            )
         return draft
 
     def _get_request_status(self, request_id: uuid.UUID) -> str | None:
