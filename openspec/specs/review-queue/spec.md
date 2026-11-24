@@ -46,7 +46,7 @@ Para solicitação `awaiting_info`, o detalhe SHALL listar os campos faltantes e
 - **THEN** vê o campo faltante e um texto sugerido pedindo o valor, e nenhuma mensagem é enviada ao cliente
 
 ### Requirement: Aprovação condicionada a DPS válida
-A aprovação de emissão SHALL exigir papel `gestor`, solicitação `awaiting_review` e rascunho com DPS presente e sem erros de validação; sem isso o botão MUST ficar desabilitado com o motivo e a rota responder 409.
+A aprovação de emissão SHALL exigir papel `gestor`, solicitação `awaiting_review` e rascunho com DPS presente e sem erros de validação; sem isso o botão MUST ficar desabilitado com o motivo e a rota responder 409; ao aprovar, a emissão SHALL ser enfileirada para o worker e a transmissão MUST NOT ocorrer dentro da requisição de aprovação.
 
 #### Scenario: Sem DPS
 - **WHEN** o rascunho não tem DPS
@@ -54,7 +54,7 @@ A aprovação de emissão SHALL exigir papel `gestor`, solicitação `awaiting_r
 
 #### Scenario: DPS válida
 - **WHEN** o gestor aprova um rascunho com DPS válida
-- **THEN** a solicitação vai a `approved_emission`, e nenhuma emissão ocorre nesta etapa
+- **THEN** a solicitação vai a `approved_emission`, a emissão é enfileirada e a resposta é imediata, sem transmissão na requisição
 
 ### Requirement: Registro da aprovação
 A aprovação MUST gravar em `approvals` o usuário, a ação e um `payload_snapshot` com valor, perfil, tomador e hash do XML, e a aprovação SHALL perder a validade se o rascunho mudar depois.
@@ -87,3 +87,14 @@ Nenhuma ação da fila SHALL enviar mensagem ao cliente.
 #### Scenario: Ações da fila
 - **WHEN** o gestor aprova, rejeita ou cancela
 - **THEN** nenhuma requisição de saída é feita à API do WhatsApp
+
+### Requirement: Reenvio manual da emissão
+O gestor SHALL poder acionar "Tentar emitir novamente" (`POST /requests/{id}/retry-emission`) para solicitações `approved_emission` ou `blocked_credentialing`, que MUST enfileirar nova emissão (levando `blocked_credentialing` de volta a `approved_emission`) e ser recusada com 409 nos demais estados e com 403 para operador.
+
+#### Scenario: Depois de cadastrar o certificado
+- **WHEN** o gestor reenvia uma solicitação `blocked_credentialing`
+- **THEN** ela volta a `approved_emission` e uma emissão é enfileirada
+
+#### Scenario: Estado inadequado
+- **WHEN** o reenvio é pedido para uma solicitação `awaiting_review`
+- **THEN** a resposta é 409 e nada é enfileirado
