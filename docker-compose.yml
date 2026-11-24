@@ -5,6 +5,8 @@ x-app: &app
     DATABASE_URL: postgresql+psycopg://contabil:contabil@postgres:5432/contabil
     REDIS_URL: redis://redis:6379/0
     NFSE_AMBIENTE: ${NFSE_AMBIENTE:-producao_restrita}
+    WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:-}
+    WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}
     OFFICE_NAME: ${OFFICE_NAME:-}
     OFFICE_CNPJ: ${OFFICE_CNPJ:-}
     OFFICE_GESTOR_NAME: ${OFFICE_GESTOR_NAME:-Gestor}

@@ -483,7 +483,7 @@ Implementar em etapas pequenas, com testes passando ao fim de cada uma. Não ava
 
 1. ✅ **Fundação** (concluída em 2026-11-24; arquivada em `openspec/changes/archive/2026-11-24-etapa-1-fundacao`, specs em `openspec/specs/`) — `pyproject.toml`, Docker Compose (api, worker, postgres, redis), config via `.env`, Alembic, modelos da seção 7, `/health`, ruff + mypy + pytest no CI local.
 2. ✅ **Cadastros + painel básico** (concluída em 2026-11-24; arquivada em `openspec/changes/archive/2026-11-24-etapa-2-cadastros-painel`) — login, papéis, CRUD de clientes/contatos/perfis, seed.
-3. **WhatsApp entrada** — webhook, assinatura, dedup, gravação de mensagens, identificação do cliente, enfileiramento. Testar com payloads de exemplo da Meta em fixtures.
+3. ✅ **WhatsApp entrada** (concluída em 2026-11-24) — webhook, assinatura, dedup, gravação de mensagens, identificação do cliente, enfileiramento. Testar com payloads de exemplo da Meta em fixtures.
 4. **IA** — `LLMProvider` com `AnthropicProvider` (structured outputs), tela de configuração da chave do escritório, `llm_calls`, escalonamento Haiku → Sonnet, prompt, schema de saída, casamento com perfis, parser de valor, agrupamento de mensagens, suíte de fixtures da F3.
 5. **Workflow + fila de revisão** — máquina de estados, telas de fila e detalhe, aprovar/rejeitar/cancelar.
 6. **DPS** — builder, XSDs oficiais, validação, edição de rascunho no painel.
@@ -503,10 +503,11 @@ Portão de qualidade local: `scripts/check.sh` (ruff + mypy + pytest). Setup: `R
 
 **Estado atual do código** (verificado em 2026-11-24):
 - Config: `core/config.py` (`Settings`, `get_settings()`); segredos são `SecretStr` (inclui `database_url`, `session_secret`); `safe_summary()` para logs.
-- Banco: `database/base.py` (mixin `StandardColumns`, `check_in`), `database/models/tables.py` (16 tabelas), migrações `0001`–`0002` em `database/migrations/versions/` (Alembic; `alembic.ini` na raiz). `database/session.py` tem `get_session` (dependência FastAPI).
+- Banco: `database/base.py` (mixin `StandardColumns`, `check_in`), `database/models/tables.py` (16 tabelas), migrações `0001`–`0003` em `database/migrations/versions/` (Alembic; `alembic.ini` na raiz). `database/session.py` tem `get_session` (dependência FastAPI).
 - Segurança: `core/security/` (Argon2 em `passwords.py`, CSRF, dependências `current_user`/`require_gestor`/`verify_csrf`); sessão por cookie assinado (`AppSessionMiddleware` em `apps/api/main.py`). Auditoria: `core/audit.record()`.
 - Cadastros: `modules/clients/` (`validation.py` CNPJ/UF/IBGE/alíquota, `phone.py` E.164, `schemas.py`, `service.py` com isolamento por tenant, 404/409 e auditoria). API JSON em `apps/api/routers/clients.py`; painel Jinja2 em `apps/panel/` (rotas `auth.py`, `clients.py`, templates, `static/` com htmx local).
-- API: `apps/api/main.py` + `routers/health.py`, `session.py`, `clients.py`; worker RQ em `apps/worker/main.py`.
+- API: `apps/api/main.py` + `routers/health.py`, `session.py`, `clients.py`, `whatsapp.py`; worker RQ em `apps/worker/main.py` e jobs em `apps/worker/jobs.py`.
+- WhatsApp entrada: `modules/whatsapp/` (`signature.py`, `parser.py` puro, `ingestion.py`, `queue.py` com `JobQueue`/`FakeJobQueue`, `dedup.py`); `modules/requests/intake.py` identifica o cliente (telefone do remetente, tolerante ao 9º dígito via `phone_variants`) e cria a `service_request` (`received` ou `needs_human`). A requisição só grava e enfileira; o worker processa. **Não existe cliente de envio do WhatsApp** (um teste garante); fixtures em `tests/fixtures/whatsapp/`. Uma solicitação por mensagem (agrupamento fica na etapa 4).
 - Convenções do código: e-mails de usuário em minúsculas; CNPJ sem máscara; alíquota de ISS em percentual (0–5, `Decimal`); telefone único por escritório; clientes/perfis são desativados, não apagados.
 - Escritório único: `core/tenancy.py` (`get_office`), `scripts/bootstrap_office.py` (`bootstrap_office`, roda no start do container `api`; variáveis `OFFICE_*`); `/health` informa `office` (`ok`/`not_configured`); o painel mostra o nome do escritório.
 - Dev: `SEED_PASSWORD=... [SEED_CONTACT_PHONE=...] uv run python -m scripts.seed` (só `APP_ENV=dev`) reutiliza o bootstrap e cria operador demo, 5 clientes, contatos e perfis; `SEED_CONTACT_PHONE` vira o contato autorizado do primeiro cliente (teste real via WhatsApp).
@@ -514,7 +515,7 @@ Portão de qualidade local: `scripts/check.sh` (ruff + mypy + pytest). Setup: `R
 - Comandos: `uv sync`, `scripts/check.sh`, `uv run alembic upgrade head`, `docker compose up -d --build`.
 - Todo trabalho novo segue o ciclo OpenSpec acima; ao concluir uma etapa, atualizar esta seção e o status.
 
-**Status:** etapas 1 e 2 concluídas; ajuste de escritório único aplicado (arquivado em `openspec/changes/archive/2026-11-24-mvp-escritorio-unico`) · próxima: etapa 3 (WhatsApp entrada).
+**Status:** etapas 1, 2 e 3 concluídas; ajuste de escritório único aplicado (arquivado em `openspec/changes/archive/2026-11-24-mvp-escritorio-unico`) · próxima: etapa 4 (IA).
 
 ## 15. Convenções
 

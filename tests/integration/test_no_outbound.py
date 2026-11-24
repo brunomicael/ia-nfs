@@ -1,0 +1,107 @@
+"""CLAUDE.md rule 1: nothing is ever sent to the client from the intake flow."""
+
+import ast
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+import respx
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, select
+from sqlalchemy.orm import Session
+
+from apps.api.routers.whatsapp import get_dedup, get_job_queue
+from core.config import get_settings
+from database.models import Client, ClientContact, Message, ServiceRequest, Tenant
+from modules.requests.intake import process_inbound_message
+from modules.whatsapp.dedup import InMemoryDedupCache
+from modules.whatsapp.queue import FakeJobQueue
+from modules.whatsapp.signature import compute_signature
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURES = ROOT / "tests" / "fixtures" / "whatsapp"
+SECRET = "segredo-de-teste"
+FLOWS = ["text_message", "unknown_sender", "image_message", "audio_message", "status_read"]
+
+
+@pytest.mark.parametrize("name", FLOWS)
+def test_no_http_request_leaves_the_system(
+    app_client: TestClient, engine: Engine, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    monkeypatch.setenv("WHATSAPP_APP_SECRET", SECRET)
+    get_settings.cache_clear()
+    with Session(engine) as s:
+        tenant = Tenant(nome="E", cnpj="11222333000181")
+        s.add(tenant)
+        s.flush()
+        client = Client(
+            tenant_id=tenant.id,
+            cnpj="11444777000161",
+            razao_social="C",
+            regime_tributario="simples_nacional",
+            municipio_ibge="3106200",
+            uf="MG",
+        )
+        s.add(client)
+        s.flush()
+        s.add(
+            ClientContact(
+                tenant_id=tenant.id,
+                client_id=client.id,
+                telefone_e164="+5531999999999",
+                autorizado_a_solicitar=True,
+            )
+        )
+        s.commit()
+
+    queue = FakeJobQueue()
+    app_client.app.dependency_overrides[get_job_queue] = lambda: queue  # type: ignore[attr-defined]
+    app_client.app.dependency_overrides[get_dedup] = lambda: InMemoryDedupCache()  # type: ignore[attr-defined]
+    body = (FIXTURES / f"{name}.json").read_bytes()
+    assert json.loads(body)
+
+    with respx.mock(assert_all_called=False) as router:  # no routes: any call would raise
+        resp = app_client.post(
+            "/webhooks/whatsapp",
+            content=body,
+            headers={"X-Hub-Signature-256": compute_signature(SECRET, body),
+                     "Content-Type": "application/json"},
+        )  # fmt: skip
+        assert resp.status_code == 200
+        with Session(engine) as s:
+            for message_id in queue.enqueued:
+                process_inbound_message(s, message_id)
+            s.commit()
+        assert router.calls.call_count == 0
+
+    with Session(engine) as s:
+        assert not s.scalars(select(Message).where(Message.direcao == "out")).all()
+        assert s.scalars(select(ServiceRequest)).all() or name == "status_read"
+    get_settings.cache_clear()
+
+
+def test_respx_would_catch_an_outbound_call() -> None:
+    """Sanity check of the detector used above."""
+    with respx.mock(assert_all_called=False):
+        with pytest.raises(respx.models.AllMockedAssertionError):
+            httpx.post("https://graph.facebook.com/v20.0/PNID/messages", json={})
+
+
+def test_intake_code_has_no_outbound_client() -> None:
+    """The step-3 modules must not import HTTP clients nor reference the Graph API."""
+    banned_imports = {"httpx", "requests", "aiohttp", "urllib3"}
+    files = [*(ROOT / "modules" / "whatsapp").rglob("*.py"),
+             *(ROOT / "modules" / "requests").rglob("*.py"),
+             ROOT / "apps" / "api" / "routers" / "whatsapp.py",
+             ROOT / "apps" / "worker" / "jobs.py"]  # fmt: skip
+    for path in files:
+        source = path.read_text()
+        assert "graph.facebook.com" not in source, path
+        for node in ast.walk(ast.parse(source)):
+            names: list[str] = []
+            if isinstance(node, ast.Import):
+                names = [a.name.split(".")[0] for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                names = [node.module.split(".")[0]]
+            assert not banned_imports & set(names), (path, names)

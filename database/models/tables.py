@@ -136,6 +136,10 @@ class Message(StandardColumns, Base):
     __table_args__ = (
         UniqueConstraint("wa_message_id", name="uq_messages_wa_message_id"),
         check_in("direcao", ("in", "out"), "ck_messages_direcao"),
+        CheckConstraint(
+            "delivery_status IS NULL OR delivery_status IN ('sent', 'delivered', 'read', 'failed')",
+            name="ck_messages_delivery_status",
+        ),
     )
     conversation_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("conversations.id"), index=True)
     wa_message_id: Mapped[str] = mapped_column(String(200))
@@ -143,6 +147,8 @@ class Message(StandardColumns, Base):
     tipo: Mapped[str] = mapped_column(String(30))
     conteudo: Mapped[str | None] = mapped_column(Text)
     payload_bruto: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    delivery_status: Mapped[str | None] = mapped_column(String(20))  # outbound messages only
+    delivery_status_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class ServiceRequest(StandardColumns, Base):

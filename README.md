@@ -37,6 +37,32 @@ em `docker compose logs api`; troque-a em ambientes que não sejam de teste). O 
 executa o bootstrap ao iniciar. Um CNPJ diferente do escritório existente é recusado.
 `GET /health` mostra `office: ok` quando há exatamente um escritório.
 
+## WhatsApp: entrada de mensagens (etapa 3)
+
+O sistema só **recebe** mensagens; nada é enviado ao cliente (o envio é a etapa 9, só por ação do gestor).
+
+1. No app da Meta (WhatsApp Cloud API) defina o webhook como `https://<host-público>/webhooks/whatsapp`
+   com o *verify token* escolhido e assine o campo `messages`. Para testar localmente, exponha a porta
+   8000 com um túnel (ngrok, cloudflared etc.).
+2. Configure no `.env`/ambiente `WHATSAPP_APP_SECRET` (segredo do app) e `WHATSAPP_VERIFY_TOKEN`.
+   Sem eles o webhook recusa tudo (403 na verificação, 401 nos eventos).
+3. O cadastro do cliente precisa ter um **contato autorizado** com o seu número (use `SEED_CONTACT_PHONE`
+   no seed). Telefone desconhecido, contato sem autorização, cliente inativo e mídia viram solicitações
+   `needs_human`; texto de cliente autorizado vira `received`.
+
+Simular um evento assinado (sem a Meta):
+
+```bash
+SECRET=segredo-dev   # o mesmo WHATSAPP_APP_SECRET
+F=tests/fixtures/whatsapp/text_message.json
+SIG=$(python3 -c "import hmac,hashlib;print('sha256='+hmac.new(b'$SECRET',open('$F','rb').read(),hashlib.sha256).hexdigest())")
+curl -i -H "Content-Type: application/json" -H "X-Hub-Signature-256: $SIG" --data-binary @$F \
+  http://localhost:8000/webhooks/whatsapp
+```
+
+A solicitação aparece em `service_requests` (o painel da fila chega na etapa 5). Reenviar o mesmo evento
+não duplica nada.
+
 ## Painel e cadastros (etapa 2)
 
 ```bash

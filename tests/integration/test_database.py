@@ -198,3 +198,34 @@ def test_downgrade_one_step_removes_unique_constraints(empty_db_url: str) -> Non
     names = {u["name"] for u in inspect(engine).get_unique_constraints("clients")}
     assert "uq_clients_tenant_cnpj" not in names
     engine.dispose()
+
+
+def test_message_delivery_status_domain(session: Session) -> None:
+    tenant = make_tenant(session)
+    conv = _conversation(session, tenant)
+    ok = Message(tenant_id=tenant.id, conversation_id=conv.id, wa_message_id="wamid.OK",
+                 direcao="out", tipo="text", delivery_status="delivered")  # fmt: skip
+    session.add(ok)
+    session.flush()
+    session.add(
+        Message(
+            tenant_id=tenant.id,
+            conversation_id=conv.id,
+            wa_message_id="wamid.BAD",
+            direcao="out",
+            tipo="text",
+            delivery_status="desconhecido",
+        )  # fmt: skip
+    )
+    with pytest.raises(IntegrityError):
+        session.flush()
+
+
+def test_downgrade_removes_delivery_columns(empty_db_url: str) -> None:
+    cfg = alembic_config(empty_db_url)
+    command.upgrade(cfg, "head")
+    command.downgrade(cfg, "0002")
+    engine = create_engine(empty_db_url)
+    cols = {c["name"] for c in inspect(engine).get_columns("messages")}
+    assert "delivery_status" not in cols and "delivery_status_at" not in cols
+    engine.dispose()
