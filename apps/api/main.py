@@ -9,9 +9,10 @@ from starlette.middleware.sessions import SessionMiddleware
 from starlette.responses import Response
 from starlette.types import ASGIApp
 
-from apps.api.routers import clients, health, session, whatsapp
+from apps.api.routers import clients, health, session, settings_ai, whatsapp
 from apps.panel import auth as panel_auth
 from apps.panel import clients as panel_clients
+from apps.panel import settings_ai as panel_settings_ai
 from apps.panel.common import STATIC_DIR
 from core.config import get_settings
 from core.security.deps import NotAuthenticated
@@ -67,6 +68,8 @@ app.mount("/panel/static", StaticFiles(directory=STATIC_DIR), name="panel-static
 app.include_router(health.router)
 app.include_router(session.router)
 app.include_router(clients.router)
+app.include_router(settings_ai.router)
 app.include_router(whatsapp.router)
 app.include_router(panel_auth.router)
 app.include_router(panel_clients.router)
+app.include_router(panel_settings_ai.router)

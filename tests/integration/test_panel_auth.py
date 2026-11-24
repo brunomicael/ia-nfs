@@ -58,7 +58,7 @@ def test_login_failures_share_one_generic_message(app_client: TestClient, users:
     assert wrong_pw.status_code == unknown.status_code == 401
     msg = re.search(r'class="errors">([^<]+)<', wrong_pw.text)
     assert msg and msg.group(1) in unknown.text
-    assert "user_id" not in app_client.cookies.get("session", "")
+    assert "user_id" not in (app_client.cookies.get("session") or "")
     assert app_client.get("/panel/").status_code == 303  # still anonymous
 
 

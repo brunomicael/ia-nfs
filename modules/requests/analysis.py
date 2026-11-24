@@ -1,0 +1,227 @@
+"""AI analysis of a ``received`` service request (runs in the worker).
+
+The model only extracts and classifies. Every number, every fiscal code and every status
+decision comes from code or from the registered invoice profile (CLAUDE.md rules 4, 5, 9).
+Any failure ends in ``needs_human``; nothing is sent to the client.
+"""
+
+import logging
+import uuid
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from core.ai.calls import API, AUTH, AiConfig, run_extraction
+from core.ai.prompts import SYSTEM_PROMPT, build_user_prompt
+from core.ai.provider import ProviderFactory
+from core.ai.tools import ToolRouter
+from core.audit import record
+from core.config import Settings
+from core.security.credentials import CredentialError, CredentialStore
+from database.models import (
+    InvoiceProfile,
+    Message,
+    ServiceRequest,
+    TenantSettings,
+)
+from modules.ai_settings.usage import cap_reached
+from modules.requests.amounts import parse_brl_amounts
+from modules.requests.decision import AWAITING_REVIEW, decide
+from modules.requests.documents import extract_documents, redact_documents
+from modules.requests.profiles import match_profile
+
+logger = logging.getLogger(__name__)
+
+HISTORY_LIMIT = 10
+SP = ZoneInfo("America/Sao_Paulo")
+NOT_CONFIGURED = "IA não configurada"
+CAP_REACHED = "Limite mensal de tokens da IA atingido"
+
+
+def _flag(
+    session: Session, request: ServiceRequest, reason: str, outcome: str, *, alert: bool = False
+) -> str:
+    ToolRouter(session, request.tenant_id).call(
+        "flag_for_manager", request_id=request.id, reason=reason
+    )
+    record(session, tenant_id=request.tenant_id, actor="system", acao="ai_flagged",
+           entidade="service_requests", entidade_id=request.id,
+           detalhes={"motivo": reason, "alerta": alert}, resultado="needs_human")  # fmt: skip
+    return outcome
+
+
+def _texts(session: Session, ids: list[uuid.UUID]) -> list[str]:
+    rows = session.scalars(select(Message).where(Message.id.in_(ids)).order_by(Message.created_at))
+    return [m.conteudo for m in rows if m.conteudo]
+
+
+def _history(session: Session, request: ServiceRequest) -> list[str]:
+    conversation_id = session.scalar(
+        select(Message.conversation_id).where(Message.id == request.message_ids[0])
+    )
+    if conversation_id is None:
+        return []
+    rows = session.scalars(
+        select(Message)
+        .where(
+            Message.conversation_id == conversation_id,
+            Message.direcao == "in",
+            Message.tipo == "text",
+            Message.id.notin_(request.message_ids),
+        )
+        .order_by(Message.created_at.desc(), Message.id)
+        .limit(HISTORY_LIMIT)
+    )
+    return [m.conteudo for m in reversed(list(rows)) if m.conteudo]
+
+
+def _competence_date(value: str | None, now: datetime) -> date:
+    if value:
+        year, month = value.split("-")
+        return date(int(year), int(month), 1)
+    local = now.astimezone(SP)
+    return date(local.year, local.month, 1)
+
+
+def analyze_request(
+    session: Session,
+    request_id: uuid.UUID,
+    *,
+    provider_factory: ProviderFactory,
+    store: CredentialStore,
+    settings: Settings,
+    now: datetime | None = None,
+) -> str:
+    """Returns a short outcome label (for logs/tests). Idempotent: only acts on ``received``."""
+    now = now or datetime.now(UTC)
+    request = session.scalar(
+        select(ServiceRequest).where(ServiceRequest.id == request_id).with_for_update()
+    )
+    if request is None or request.status != "received" or not request.message_ids:
+        return "skipped"
+
+    # Quiet period: a later message re-scheduled its own job, so this one does nothing.
+    last = session.scalar(
+        select(func.max(Message.created_at)).where(Message.id.in_(request.message_ids))
+    )
+    window = timedelta(seconds=settings.ai_group_window_seconds)
+    if last is not None and now - last < window:
+        return "too_early"
+
+    request.status = "processing"  # claim (the row is locked)
+    session.flush()
+    tenant_id = request.tenant_id
+    tenant_settings = session.scalar(
+        select(TenantSettings).where(TenantSettings.tenant_id == tenant_id)
+    )
+
+    api_key: str | None = None
+    if tenant_settings is not None and tenant_settings.llm_api_key_ref:
+        try:
+            api_key = store.get(tenant_settings.llm_api_key_ref)
+        except CredentialError:
+            api_key = None
+    if tenant_settings is None or not api_key:
+        return _flag(session, request, NOT_CONFIGURED, "not_configured")
+
+    if cap_reached(session, tenant_id, tenant_settings.llm_monthly_token_cap, now):
+        return _flag(session, request, CAP_REACHED, "cap_reached", alert=True)
+
+    router = ToolRouter(session, tenant_id)
+    if request.client_id is None:  # cannot happen for `received`, but never guess
+        return _flag(session, request, "Solicitação sem cliente identificado", "no_client")
+    client = router.call("get_client_profile", client_id=request.client_id)
+    profiles = router.call("get_invoice_profiles", client_id=request.client_id)
+
+    raw_texts = _texts(session, request.message_ids)
+    raw_text = "\n".join(raw_texts)
+    user_prompt = build_user_prompt(
+        client["nome"],
+        profiles,
+        [redact_documents(t) for t in _history(session, request)],
+        [redact_documents(t) for t in raw_texts],
+    )
+
+    config = AiConfig(
+        primary_model=tenant_settings.llm_model_primary or settings.llm_model_primary_default,
+        fallback_model=tenant_settings.llm_model_fallback or settings.llm_model_fallback_default,
+        fallback_enabled=tenant_settings.llm_fallback_enabled,
+        threshold=float(tenant_settings.llm_confidence_threshold or Decimal("0.80")),
+        max_tokens=settings.llm_max_tokens,
+    )
+    outcome = run_extraction(
+        session,
+        provider_factory(api_key),
+        tenant_id=tenant_id,
+        request_id=request.id,
+        config=config,
+        system=SYSTEM_PROMPT,
+        user=user_prompt,
+    )
+    if outcome.extraction is None:
+        alert = outcome.failure_kind in (AUTH, API)
+        return _flag(
+            session, request, outcome.failure_note or "Falha na IA",
+            f"failed:{outcome.failure_kind}", alert=alert,
+        )  # fmt: skip
+
+    extraction = outcome.extraction
+    parsed_amounts = parse_brl_amounts(raw_text)
+    match = match_profile(
+        profiles, raw_text, llm_id=extraction.service_profile_id,
+        hint=extraction.service_profile_hint,
+    )  # fmt: skip
+    decision = decide(
+        extraction, parsed_amounts=parsed_amounts, profile_match=match, threshold=config.threshold
+    )
+    documents = extract_documents(raw_text)
+
+    extracted: dict[str, Any] = extraction.model_dump()
+    extracted["profile_id"] = str(decision.profile.id) if decision.profile else None
+    extracted["profile_match"] = match.reason
+    extracted["parsed_amounts"] = sorted(f"{v:.2f}" for v in parsed_amounts)
+    extracted["alerts"] = decision.alerts
+    extracted["attempts"] = outcome.attempts
+
+    request.intent = decision.intent
+    request.extracted = extracted
+    request.confidence = Decimal(str(round(extraction.confidence, 3)))
+    request.missing_fields = decision.missing_fields
+    request.status = decision.status
+    request.review_notes = (
+        extraction.summary_for_manager
+        if decision.status == AWAITING_REVIEW
+        else decision.review_notes
+    )
+    session.flush()
+
+    if decision.status == AWAITING_REVIEW and decision.profile and decision.amount is not None:
+        profile = session.get(InvoiceProfile, decision.profile.id)
+        if profile is None:  # profile vanished mid-flight: never invent data
+            return _flag(session, request, "Perfil de nota indisponível", "no_profile")
+        description = profile.descricao_padrao
+        if extraction.description_extra:
+            description = f"{description} — {extraction.description_extra}"
+        tomador: dict[str, Any] = {"nome": extraction.tomador.nome, "documento": None, "tipo": None}
+        if documents:
+            tomador.update(documento=documents[0].numero, tipo=documents[0].tipo)
+        router.call(
+            "prepare_nfse_draft",
+            request_id=request.id,
+            profile_id=profile.id,
+            valor=decision.amount,
+            descricao=description,
+            tomador=tomador,
+            competencia=_competence_date(extraction.competence, now),
+        )
+
+    record(session, tenant_id=tenant_id, actor="system", acao="ai_decision",
+           entidade="service_requests", entidade_id=request.id,
+           detalhes={"status": decision.status, "intent": decision.intent,
+                     "confidence": float(extraction.confidence), "alerts": decision.alerts},
+           resultado=decision.status)  # fmt: skip
+    return decision.status

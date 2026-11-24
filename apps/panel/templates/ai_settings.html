@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Inteligência artificial{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Inteligência artificial</h1>
+  <p class="muted">A IA usa a conta Anthropic do próprio escritório: o custo fica na sua conta. A chave é guardada
+    criptografada, fora do banco de dados, e nunca é exibida novamente.</p>
+  {% for a in alerts %}<div class="errors">{{ a.message }}</div>{% endfor %}
+  {% if saved %}<div class="card" style="border-color:var(--ok)">Configurações salvas.{% if key_ok %} <strong>Chave válida.</strong>{% endif %}</div>{% endif %}
+  {% if error %}<div class="errors">{{ error }}</div>{% endif %}
+  {% if errors %}<div class="errors">Corrija os campos destacados.</div>{% endif %}
+
+  <p>Chave da Claude API:
+    {% if view.configured %}<span class="tag">configurada · termina em ····{{ view.key_last4 }}</span>
+    {% else %}<span class="tag">não configurada</span>{% endif %}</p>
+
+  <form method="post" action="/panel/settings/ai" autocomplete="off">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="api_key">{{ "Substituir a chave (opcional)" if view.configured else "Chave da API" }}</label>
+    <input id="api_key" name="api_key" type="password" autocomplete="new-password" placeholder="sk-ant-..." value="">
+    <p class="muted">A chave é testada na Anthropic antes de ser salva.</p>
+    <div class="grid2">
+      <div><label for="model_primary">Modelo principal</label>
+        <input id="model_primary" name="model_primary" value="{{ values.get('model_primary', '') }}">
+        {% if errors.get('model_primary') %}<div class="error">{{ errors['model_primary'] }}</div>{% endif %}</div>
+      <div><label for="model_fallback">Modelo de escalonamento</label>
+        <input id="model_fallback" name="model_fallback" value="{{ values.get('model_fallback', '') }}">
+        {% if errors.get('model_fallback') %}<div class="error">{{ errors['model_fallback'] }}</div>{% endif %}</div>
+      <div><label for="confidence_threshold">Confiança mínima (0 a 1)</label>
+        <input id="confidence_threshold" name="confidence_threshold" value="{{ values.get('confidence_threshold', '') }}">
+        {% if errors.get('confidence_threshold') %}<div class="error">{{ errors['confidence_threshold'] }}</div>{% endif %}</div>
+      <div><label for="monthly_token_cap">Limite mensal de tokens (opcional)</label>
+        <input id="monthly_token_cap" name="monthly_token_cap" value="{{ values.get('monthly_token_cap', '') }}">
+        {% if errors.get('monthly_token_cap') %}<div class="error">{{ errors['monthly_token_cap'] }}</div>{% endif %}</div>
+    </div>
+    <label><input type="checkbox" name="fallback_enabled" {% if values.get('fallback_enabled') %}checked{% endif %}>
+      Reprocessar com o modelo de escalonamento quando a resposta for inválida ou de baixa confiança</label>
+    <p><button type="submit">Salvar</button></p>
+  </form>
+</div>
+
+<div class="card">
+  <h2>Consumo de {{ month }}</h2>
+  {% if usage %}
+  <table><thead><tr><th>Modelo</th><th>Chamadas</th><th>Tokens de entrada</th><th>Tokens de saída</th></tr></thead><tbody>
+  {% for u in usage %}<tr><td>{{ u.modelo }}</td><td>{{ u.calls }}</td><td>{{ u.input_tokens }}</td><td>{{ u.output_tokens }}</td></tr>{% endfor %}
+  </tbody></table>
+  {% else %}<p class="muted">Nenhuma chamada à IA neste mês.</p>{% endif %}
+</div>
+{% endblock %}

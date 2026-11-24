@@ -19,6 +19,8 @@ dependencies = [
     "jinja2>=3.1.6",
     "python-multipart>=0.0.34",
     "itsdangerous>=2.2.0",
+    "anthropic>=2.13.0",
+    "cryptography>=50.0.2",
 ]
 
 [dependency-groups]
@@ -46,6 +48,7 @@ select = ["E", "F", "I", "B", "UP", "S"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S105", "S106"]
+"core/ai/prompts.py" = ["E501"]  # prose prompt text
 
 [tool.mypy]
 python_version = "3.12"

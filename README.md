@@ -63,6 +63,35 @@ curl -i -H "Content-Type: application/json" -H "X-Hub-Signature-256: $SIG" --dat
 A solicitação aparece em `service_requests` (o painel da fila chega na etapa 5). Reenviar o mesmo evento
 não duplica nada.
 
+## IA: interpretação dos pedidos (etapa 4)
+
+A IA usa a **conta Anthropic do próprio escritório** (BYOK). O custo fica na conta do escritório.
+
+1. Gere a chave mestra do cofre e defina-a no `.env`/ambiente (o cofre grava a chave da IA
+   criptografada em `CREDENTIALS_DIR`, fora do banco):
+
+   ```bash
+   python -c "from cryptography.fernet import Fernet;print(Fernet.generate_key().decode())"
+   export CREDENTIAL_MASTER_KEY=<chave gerada>
+   ```
+
+2. Entre no painel como gestor → **Inteligência artificial**, cole a chave da Claude API e salve. A
+   chave é testada na Anthropic antes de ser salva e **nunca mais é exibida** (só os 4 últimos
+   caracteres). Aí também ficam os modelos, o limiar de confiança, o limite mensal de tokens e o consumo
+   do mês. API equivalente: `GET/PUT /settings/ai` e `GET /settings/ai/usage`.
+3. Sem chave (ou com chave recusada), toda solicitação vira `needs_human` com "IA não configurada".
+
+Fluxo: mensagem → solicitação `received` → (após `AI_GROUP_WINDOW_SECONDS`, mensagens seguidas do mesmo
+cliente são agrupadas) análise pela IA → `awaiting_review` (rascunho de NFS-e sem XML; a DPS vem na etapa 6),
+`awaiting_info` (falta o valor) ou `needs_human`. A IA só extrai e classifica: código de serviço, alíquota
+e tributos vêm do perfil cadastrado. CPF/CNPJ são mascarados antes de ir ao modelo.
+
+Avaliar a acurácia do modelo real na suíte de 33 mensagens (meta: intenção ≥ 90%; gera pequeno custo):
+
+```bash
+RUN_LLM_EVAL=1 ANTHROPIC_API_KEY_DEV=sk-ant-... uv run python -m tests.manual.eval_intents
+```
+
 ## Painel e cadastros (etapa 2)
 
 ```bash

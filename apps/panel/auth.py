@@ -15,6 +15,7 @@ from core.security.deps import current_user, verify_csrf
 from core.security.passwords import verify_password
 from database.models import Tenant, User
 from database.session import get_session
+from modules.ai_settings.service import alerts
 
 router = APIRouter(prefix="/panel")
 GENERIC_LOGIN_ERROR = "E-mail ou senha incorretos."
@@ -54,5 +55,11 @@ def logout(request: Request) -> Response:
 
 
 @router.get("/")
-def home(request: Request, user: Annotated[User, Depends(current_user)]) -> Response:
-    return render(request, "home.html", user=user)
+def home(
+    request: Request,
+    user: Annotated[User, Depends(current_user)],
+    session: Annotated[Session, Depends(get_session)],
+) -> Response:
+    # AI alerts are for the manager (the one who can fix them).
+    ai_alerts = alerts(session, user.tenant_id) if user.papel == "gestor" else []
+    return render(request, "home.html", user=user, alerts=ai_alerts)

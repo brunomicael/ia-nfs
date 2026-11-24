@@ -5,6 +5,9 @@ x-app: &app
     DATABASE_URL: postgresql+psycopg://contabil:contabil@postgres:5432/contabil
     REDIS_URL: redis://redis:6379/0
     NFSE_AMBIENTE: ${NFSE_AMBIENTE:-producao_restrita}
+    CREDENTIAL_MASTER_KEY: ${CREDENTIAL_MASTER_KEY:-}
+    CREDENTIALS_DIR: /data/credentials
+    AI_GROUP_WINDOW_SECONDS: ${AI_GROUP_WINDOW_SECONDS:-20}
     WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:-}
     WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}
     OFFICE_NAME: ${OFFICE_NAME:-}
@@ -12,6 +15,8 @@ x-app: &app
     OFFICE_GESTOR_NAME: ${OFFICE_GESTOR_NAME:-Gestor}
     OFFICE_GESTOR_EMAIL: ${OFFICE_GESTOR_EMAIL:-}
     OFFICE_GESTOR_PASSWORD: ${OFFICE_GESTOR_PASSWORD:-}
+  volumes:
+    - credentials:/data/credentials
   depends_on:
     postgres:
       condition: service_healthy
@@ -64,3 +69,4 @@ services:
 
 volumes:
   pgdata:
+  credentials:

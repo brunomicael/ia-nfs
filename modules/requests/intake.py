@@ -6,8 +6,9 @@ the client (CLAUDE.md rule 1).
 
 import logging
 import uuid
+from datetime import timedelta
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from core.audit import record
@@ -71,8 +72,36 @@ def sender_phone(message: Message, conversation: Conversation) -> str:
     return to_e164(raw) or conversation.telefone
 
 
-def process_inbound_message(session: Session, message_id: uuid.UUID) -> ServiceRequest | None:
-    """Idempotent: at most one request per message, even if the job runs twice."""
+def _open_request_to_extend(
+    session: Session, message: Message, client_id: uuid.UUID, window_seconds: int
+) -> ServiceRequest | None:
+    """A still-``received`` request of the same client whose last message is within the window."""
+    candidates = session.scalars(
+        select(ServiceRequest)
+        .where(
+            ServiceRequest.tenant_id == message.tenant_id,
+            ServiceRequest.client_id == client_id,
+            ServiceRequest.status == RECEIVED,
+        )
+        .order_by(ServiceRequest.created_at.desc())
+        .with_for_update()
+    )
+    for request in candidates:
+        last = session.scalar(
+            select(func.max(Message.created_at)).where(Message.id.in_(request.message_ids))
+        )
+        if last is not None and message.created_at - last <= timedelta(seconds=window_seconds):
+            return request
+    return None
+
+
+def process_inbound_message(
+    session: Session, message_id: uuid.UUID, *, group_window_seconds: int = 20
+) -> ServiceRequest | None:
+    """Idempotent: at most one request per message, even if the job runs twice.
+
+    Text messages of an authorized client within the window join the open ``received`` request.
+    """
     session.execute(
         text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"inbound:{message_id}"}
     )
@@ -99,6 +128,16 @@ def process_inbound_message(session: Session, message_id: uuid.UUID) -> ServiceR
     status, intent, notes = _decide(message, contact, client)
     if client is not None:
         conversation.client_id = client.id
+
+    if status == RECEIVED and client is not None:
+        open_request = _open_request_to_extend(session, message, client.id, group_window_seconds)
+        if open_request is not None:
+            open_request.message_ids = [*open_request.message_ids, message.id]
+            session.flush()
+            record(session, tenant_id=tenant_id, actor="system", acao="request_extended",
+                   entidade="service_requests", entidade_id=open_request.id,
+                   detalhes={"telefone": masked, "message_id": str(message.id)})  # fmt: skip
+            return open_request
 
     request = ServiceRequest(
         tenant_id=tenant_id,

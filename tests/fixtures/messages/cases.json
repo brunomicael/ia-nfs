@@ -1,0 +1,299 @@
+{
+  "client": "Pinturas Silva Ltda",
+  "profiles": [
+    {
+      "nome": "Serviço de pintura",
+      "palavras_chave": [
+        "pintura",
+        "pintar",
+        "tinta"
+      ]
+    },
+    {
+      "nome": "Reparos elétricos",
+      "palavras_chave": [
+        "eletrica",
+        "eletricista",
+        "fiacao",
+        "tomada",
+        "tomadas"
+      ]
+    },
+    {
+      "nome": "Design gráfico",
+      "palavras_chave": [
+        "design",
+        "logotipo",
+        "arte"
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "id": "nf-01",
+      "text": "Bom dia, preciso de uma nota fiscal de R$ 1.500,00 referente ao serviço de pintura",
+      "expected_intent": "emitir_nota_fiscal",
+      "expected_status": "awaiting_review",
+      "expected_amount": "1500.00",
+      "expected_profile": "Serviço de pintura"
+    },
+    {
+      "id": "nf-02",
+      "text": "Oi! Faz uma nota de 1500,00 reais da pintura por favor",
+      "expected_intent": "emitir_nota_fiscal",
+      "expected_status": "awaiting_review",
+      "expected_amount": "1500.00",
+      "expected_profile": "Serviço de pintura"
+    },
+    {
+      "id": "nf-03",
+      "text": "Preciso emitir NF de R$ 800 para o serviço de instalação elétrica",
+      "expected_intent": "emitir_nota_fiscal",
+      "expected_status": "awaiting_review",
+      "expected_amount": "800.00",
+      "expected_profile": "Reparos elétricos"
+    },
+    {
+      "id": "nf-04",
+      "text": "Pode emitir uma nota de R$2.350,75 pelo logotipo que fiz?",
+      "expected_intent": "emitir_nota_fiscal",
+      "expected_status": "awaiting_review",
+      "expected_amount": "2350.75",
+      "expected_profile": "Design gráfico"
+    },
+    {
+      "id": "nf-05",
+      "text": "quero nota fiscal da pintura da fachada, valor 3.200 reais",
+      "expected_intent": "emitir_nota_fiscal",
+      "expected_status": "awaiting_review",
+      "expected_amount": "3200.00",
+      "expected_profile": "Serviço de pintura"
+    },
+    {
+      "id": "nf-06",
+      "text": "nota fiscal por favor: R$ 450,00 de troca de tomadas",
+      "expected_intent": "emitir_nota_fiscal",
+      "expected_status": "awaiting_review",
+      "expected_amount": "450.00",
+      "expected_profile": "Reparos elétricos"
+    },
+    {
+      "id": "nf-07",
+      "text": "Emite uma nota pra mim de R$ 1.000,00, serviço de design de cartão",
+      "expected_intent": "emitir_nota_fiscal",
+      "expected_status": "awaiting_review",
+      "expected_amount": "1000.00",
+      "expected_profile": "Design gráfico"
+    },
+    {
+      "id": "nf-08",
+      "text": "boa tarde, NF de pintura, R$ 600,00. Tomador João Souza CPF 529.982.247-25",
+      "expected_intent": "emitir_nota_fiscal",
+      "expected_status": "awaiting_review",
+      "expected_amount": "600.00",
+      "expected_profile": "Serviço de pintura",
+      "expected_tomador_documento": "52998224725"
+    },
+    {
+      "id": "nf-09",
+      "text": "Preciso de uma nota fiscal de pintura",
+      "expected_intent": "emitir_nota_fiscal",
+      "expected_status": "awaiting_info",
+      "expected_amount": null,
+      "expected_profile": "Serviço de pintura"
+    },
+    {
+      "id": "nf-10",
+      "text": "emitir nota do serviço de design por favor",
+      "expected_intent": "emitir_nota_fiscal",
+      "expected_status": "awaiting_info",
+      "expected_amount": null,
+      "expected_profile": "Design gráfico"
+    },
+    {
+      "id": "nf-11",
+      "text": "Nota de R$ 1.200,00 de consultoria jurídica",
+      "expected_intent": "emitir_nota_fiscal",
+      "expected_status": "needs_human",
+      "expected_amount": "1200.00",
+      "expected_profile": null
+    },
+    {
+      "id": "nf-12",
+      "text": "preciso de nota de R$ 90,00 de aula de violão",
+      "expected_intent": "emitir_nota_fiscal",
+      "expected_status": "needs_human",
+      "expected_amount": "90.00",
+      "expected_profile": null
+    },
+    {
+      "id": "nf-13",
+      "text": "me faz uma NF de R$ 250,00 de tinta e mão de obra, competência outubro",
+      "expected_intent": "emitir_nota_fiscal",
+      "expected_status": "awaiting_review",
+      "expected_amount": "250.00",
+      "expected_profile": "Serviço de pintura"
+    },
+    {
+      "id": "nf-14",
+      "text": "NFS-e de R$ 2.000,00 serviço de pintura, empresa 11.222.333/0001-81",
+      "expected_intent": "emitir_nota_fiscal",
+      "expected_status": "awaiting_review",
+      "expected_amount": "2000.00",
+      "expected_profile": "Serviço de pintura",
+      "expected_tomador_documento": "11222333000181"
+    },
+    {
+      "id": "nf-15",
+      "text": "preciso da nota fiscal do serviço de elétrica de ontem, R$ 380,50",
+      "expected_intent": "emitir_nota_fiscal",
+      "expected_status": "awaiting_review",
+      "expected_amount": "380.50",
+      "expected_profile": "Reparos elétricos"
+    },
+    {
+      "id": "nf-16",
+      "text": "nota de pintura: R$ 500,00 ou R$ 600,00, ainda não sei qual",
+      "expected_intent": "emitir_nota_fiscal",
+      "expected_status": "needs_human",
+      "expected_amount": null,
+      "expected_profile": "Serviço de pintura"
+    },
+    {
+      "id": "dec-01",
+      "text": "preciso da declaração de faturamento do mês",
+      "expected_intent": "declaracao_faturamento",
+      "expected_status": "needs_human",
+      "expected_amount": null,
+      "expected_profile": null
+    },
+    {
+      "id": "dec-02",
+      "text": "me manda a declaração de faturamento de 2025",
+      "expected_intent": "declaracao_faturamento",
+      "expected_status": "needs_human",
+      "expected_amount": null,
+      "expected_profile": null
+    },
+    {
+      "id": "dec-03",
+      "text": "Preciso da declaração anual de faturamento para o banco",
+      "expected_intent": "declaracao_faturamento",
+      "expected_status": "needs_human",
+      "expected_amount": null,
+      "expected_profile": null
+    },
+    {
+      "id": "guia-01",
+      "text": "atualiza meu DAS por favor",
+      "expected_intent": "recalcular_guia",
+      "expected_status": "needs_human",
+      "expected_amount": null,
+      "expected_profile": null
+    },
+    {
+      "id": "guia-02",
+      "text": "recalcula a guia do simples, ela venceu",
+      "expected_intent": "recalcular_guia",
+      "expected_status": "needs_human",
+      "expected_amount": null,
+      "expected_profile": null
+    },
+    {
+      "id": "parc-01",
+      "text": "quero atualizar meu parcelamento do simples",
+      "expected_intent": "atualizar_parcelamento",
+      "expected_status": "needs_human",
+      "expected_amount": null,
+      "expected_profile": null
+    },
+    {
+      "id": "parc-02",
+      "text": "preciso atualizar o parcelamento da dívida do imposto",
+      "expected_intent": "atualizar_parcelamento",
+      "expected_status": "needs_human",
+      "expected_amount": null,
+      "expected_profile": null
+    },
+    {
+      "id": "doc-01",
+      "text": "pode me reenviar a nota que vocês emitiram semana passada?",
+      "expected_intent": "consultar_documento",
+      "expected_status": "needs_human",
+      "expected_amount": null,
+      "expected_profile": null
+    },
+    {
+      "id": "doc-02",
+      "text": "preciso do XML da nota 123",
+      "expected_intent": "consultar_documento",
+      "expected_status": "needs_human",
+      "expected_amount": null,
+      "expected_profile": null
+    },
+    {
+      "id": "sol-01",
+      "text": "como está meu pedido de nota?",
+      "expected_intent": "consultar_solicitacao",
+      "expected_status": "needs_human",
+      "expected_amount": null,
+      "expected_profile": null
+    },
+    {
+      "id": "sol-02",
+      "text": "já saiu aquela nota que pedi ontem?",
+      "expected_intent": "consultar_solicitacao",
+      "expected_status": "needs_human",
+      "expected_amount": null,
+      "expected_profile": null
+    },
+    {
+      "id": "hum-01",
+      "text": "quero falar com um atendente",
+      "expected_intent": "atendimento_humano",
+      "expected_status": "needs_human",
+      "expected_amount": null,
+      "expected_profile": null
+    },
+    {
+      "id": "hum-02",
+      "text": "me liga por favor, preciso falar com a contadora",
+      "expected_intent": "atendimento_humano",
+      "expected_status": "needs_human",
+      "expected_amount": null,
+      "expected_profile": null
+    },
+    {
+      "id": "ctx-01",
+      "text": "qual a previsão do tempo amanhã?",
+      "expected_intent": "fora_de_contexto",
+      "expected_status": "needs_human",
+      "expected_amount": null,
+      "expected_profile": null
+    },
+    {
+      "id": "ctx-02",
+      "text": "obrigado!",
+      "expected_intent": "fora_de_contexto",
+      "expected_status": "needs_human",
+      "expected_amount": null,
+      "expected_profile": null
+    },
+    {
+      "id": "ctx-03",
+      "text": "👍",
+      "expected_intent": "fora_de_contexto",
+      "expected_status": "needs_human",
+      "expected_amount": null,
+      "expected_profile": null
+    },
+    {
+      "id": "ctx-04",
+      "text": "vocês sabem uma boa pizzaria por aí?",
+      "expected_intent": "fora_de_contexto",
+      "expected_status": "needs_human",
+      "expected_amount": null,
+      "expected_profile": null
+    }
+  ]
+}

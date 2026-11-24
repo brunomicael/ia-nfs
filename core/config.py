@@ -39,6 +39,12 @@ class Settings(BaseSettings):
     office_gestor_email: str = ""
     office_gestor_password: SecretStr = SecretStr("")
 
+    # AI / secrets vault (step 4)
+    credential_master_key: SecretStr = SecretStr("")
+    credentials_dir: str = "/data/credentials"
+    ai_group_window_seconds: int = 20
+    llm_max_tokens: int = 4096
+
     nfse_ambiente: str = ALLOWED_NFSE_AMBIENTE
     nfse_base_url: str = ""
     nfse_xsd_version: str = ""

@@ -16,7 +16,9 @@ def main() -> None:
     settings = get_settings()
     logger.info("starting worker with config: %s", settings.safe_summary())
     connection = Redis.from_url(settings.redis_url.get_secret_value())
-    Worker([Queue(QUEUE_NAME, connection=connection)], connection=connection).work()
+    Worker([Queue(QUEUE_NAME, connection=connection)], connection=connection).work(
+        with_scheduler=True  # delayed jobs (analysis after the grouping window)
+    )
 
 
 if __name__ == "__main__":

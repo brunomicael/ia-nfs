@@ -9,6 +9,7 @@ from rq import Queue, SimpleWorker
 from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 
+from apps.worker import jobs
 from core.config import get_settings
 from database.models import (
     AuditLog,
@@ -22,7 +23,7 @@ from database.models import (
 from modules.requests.intake import process_inbound_message
 from modules.whatsapp.ingestion import record_inbound
 from modules.whatsapp.parser import parse_payload
-from modules.whatsapp.queue import INBOUND_JOB
+from modules.whatsapp.queue import INBOUND_JOB, FakeJobQueue
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "whatsapp"
 CLIENT_PHONE = "+5531999999999"
@@ -174,6 +175,8 @@ def test_real_rq_worker_processes_the_job(engine: Engine, monkeypatch: pytest.Mo
 
     monkeypatch.setenv("DATABASE_URL", url)
     get_settings.cache_clear()
+    analysis_queue = FakeJobQueue()
+    monkeypatch.setattr(jobs, "get_queue", lambda settings: analysis_queue)
     redis = Redis.from_url("redis://localhost:6379/0")
     queue_name = f"test-inbound-{time.time_ns()}"  # isolated from the running worker container
     queue = Queue(queue_name, connection=redis)
@@ -183,5 +186,6 @@ def test_real_rq_worker_processes_the_job(engine: Engine, monkeypatch: pytest.Mo
     with Session(engine) as s:
         req = s.scalars(select(ServiceRequest)).one()
         assert req.status == "received" and job.result == str(req.id)
+        assert analysis_queue.analyses == [(req.id, 20)]  # analysis scheduled after the window
     queue.delete(delete_jobs=True)
     get_settings.cache_clear()
