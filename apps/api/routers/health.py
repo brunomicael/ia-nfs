@@ -59,15 +59,15 @@ def check_redis(url: str) -> str:
         return "unavailable"
 
 
-def check_http_service(url: str) -> str:
-    """Optional services (DANFSe, RTC): `not_configured` when no URL is set."""
+def check_http_service(url: str, path: str = "") -> str:
+    """Optional services (DANFSe, RTC): `not_configured` without a URL, `ok` only on HTTP 200."""
     if not url:
         return "not_configured"
     try:
-        httpx.get(url, timeout=CHECK_TIMEOUT_S)
-        return "ok"
+        response = httpx.get(url.rstrip("/") + path, timeout=CHECK_TIMEOUT_S)
     except Exception:
         return "unavailable"
+    return "ok" if response.status_code == 200 else "unavailable"
 
 
 @router.get("/health")
@@ -76,7 +76,7 @@ def health(settings: Annotated[Settings, Depends(get_settings)]) -> JSONResponse
         "database": check_database(settings.database_url.get_secret_value()),
         "office": check_office(settings.database_url.get_secret_value()),
         "redis": check_redis(settings.redis_url.get_secret_value()),
-        "danfse": check_http_service(settings.danfse_url),
+        "danfse": check_http_service(settings.danfse_url, "/health/ready"),
         "rtc_simples": check_http_service(settings.rtc_simples_url),
     }
     # Only the services the MVP foundation depends on decide the overall status.

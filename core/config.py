@@ -51,6 +51,7 @@ class Settings(BaseSettings):
     certs_dir: str = "/run/secrets/certs"
 
     danfse_url: str = ""
+    danfse_timeout_seconds: float = 30.0
     rtc_simples_url: str = ""
     rtc_simples_profile: str = "offline"
     rtc_timeout_seconds: float = 5.0

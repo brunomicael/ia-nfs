@@ -33,6 +33,7 @@ def download(
     db: Annotated[Session, Depends(get_session)],
     user: Annotated[User, Depends(current_user)],
     storage: Annotated[DocumentStorage, Depends(get_document_storage)],
+    inline: bool = False,
 ) -> Response:
     document = db.scalar(
         select(Document).where(Document.id == document_id, Document.tenant_id == user.tenant_id)
@@ -45,9 +46,11 @@ def download(
         return JSONResponse({"detail": "Falha de integridade do documento"}, status_code=500)
     extension = document.caminho.rsplit(".", 1)[-1]
     name = f"{document.tipo}-{document.chave_acesso or document.id}.{extension}"
+    # Only the DANFSe PDF may be shown in the browser (panel preview); XMLs are always attachments.
+    disposition = "inline" if inline and document.tipo == "danfse_pdf" else "attachment"
     return Response(
         content,
         media_type=CONTENT_TYPES.get(document.tipo, "application/octet-stream"),
-        headers={"Content-Disposition": f'attachment; filename="{name}"',
+        headers={"Content-Disposition": f'{disposition}; filename="{name}"',
                  "X-Content-SHA256": document.sha256},
     )  # fmt: skip

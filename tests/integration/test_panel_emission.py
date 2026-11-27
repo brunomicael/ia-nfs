@@ -7,7 +7,7 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
 from core.config import get_settings
-from database.models import NfseEmission
+from database.models import AuditLog, NfseEmission
 from modules.documents.storage import FileDocumentStorage, save_document
 from tests.integration.review_world import PASSWORD, World
 
@@ -44,8 +44,22 @@ class Ctx:
                                      chave_acesso=CHAVE)  # fmt: skip
             self.review = w.request("awaiting_review", minutes=3)
             w.draft(self.review)
+            self.ready = w.request("ready_to_send", minutes=4)
+            w.draft(self.ready)
+            emission(self.ready, "authorized", chave_acesso=CHAVE)
+            self.pdf = save_document(s, storage, self.ready, "danfse_pdf", b"%PDF-1.4 x",
+                                     chave_acesso=CHAVE, origem="gerador_danfse")  # fmt: skip
+            self.failed = w.request("issued", minutes=5)
+            w.draft(self.failed)
+            s.add(AuditLog(tenant_id=w.tenant.id, actor="system", acao="danfse_failed",
+                           entidade="service_requests", entidade_id=str(self.failed.id),
+                           detalhes={"motivo": "infNFSe Id is empty"}))  # fmt: skip
             s.commit()
-            self.ids = {k: getattr(self, k).id for k in ("blocked", "error", "issued", "review")}
+            self.ids = {
+                k: getattr(self, k).id
+                for k in ("blocked", "error", "issued", "review", "ready", "failed")
+            }
+            self.pdf_id = self.pdf.id
             self.doc_id = self.doc.id
             self.gestor, self.operador = w.gestor.email, w.operador.email
 
@@ -94,3 +108,34 @@ def test_operator_sees_the_status_but_no_retry_button(ctx: Ctx) -> None:
 
 def test_requests_without_emission_have_no_block(ctx: Ctx) -> None:
     assert "Emissão da NFS-e" not in ctx.page(ctx.gestor, "review")
+
+
+# ---- DANFSe block ----
+
+
+def test_ready_to_send_shows_the_embedded_danfse_and_download(ctx: Ctx) -> None:
+    page = ctx.page(ctx.gestor, "ready")
+    assert "DANFSe gerado" in page
+    assert f'data="/documents/{ctx.pdf_id}?inline=1"' in page
+    assert f'href="/documents/{ctx.pdf_id}"' in page
+    assert "Gerar DANFSe novamente" not in page  # already generated
+
+
+def test_failed_danfse_shows_the_reason_and_the_retry_button_for_gestor(ctx: Ctx) -> None:
+    page = ctx.page(ctx.gestor, "failed")
+    assert "Falha na geração do DANFSe" in page and "infNFSe Id is empty" in page
+    assert "Gerar DANFSe novamente" in page and "/retry-danfse" in page
+
+
+def test_operator_sees_the_danfse_status_without_the_button(ctx: Ctx) -> None:
+    page = ctx.page(ctx.operador, "failed")
+    assert "infNFSe Id is empty" in page and "Gerar DANFSe novamente" not in page
+    assert "?inline=1" in ctx.page(ctx.operador, "ready")
+
+
+def test_issued_without_attempts_is_pending(ctx: Ctx) -> None:
+    assert "Geração do DANFSe pendente" in ctx.page(ctx.gestor, "issued")
+
+
+def test_no_danfse_block_before_emission(ctx: Ctx) -> None:
+    assert "DANFSe" not in ctx.page(ctx.gestor, "review")

@@ -9,10 +9,16 @@ from pathlib import Path
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.ai.provider import ProviderFactory, anthropic_provider_factory
+from core.audit import record
 from core.config import Settings, get_settings
 from core.security.credentials import CredentialStore, make_credential_store
 from core.workflow.states import RECEIVED
+from database.models import ServiceRequest
 from database.session import make_engine, make_session_factory
+from modules.danfse.client import DanfseClient
+from modules.danfse.generation import DanfseContext
+from modules.danfse.generation import generate_danfse as danfse_generation
+from modules.danfse.http_client import HttpDanfseClient
 from modules.documents.storage import FileDocumentStorage
 from modules.nfse.certificates import LoadedCertificate
 from modules.nfse.client import NfseClient
@@ -21,7 +27,7 @@ from modules.nfse.emission import emit_nfse as emission
 from modules.nfse.http_client import HttpNfseClient
 from modules.requests.analysis import analyze_request as analysis
 from modules.requests.intake import process_inbound_message as intake
-from modules.whatsapp.queue import JobQueue, RqJobQueue
+from modules.whatsapp.queue import EnqueueError, JobQueue, RqJobQueue
 
 # Replaceable in tests (the worker runs in-process with SimpleWorker).
 PROVIDER_FACTORY: ProviderFactory = anthropic_provider_factory
@@ -29,6 +35,10 @@ PROVIDER_FACTORY: ProviderFactory = anthropic_provider_factory
 
 class EmissionRetryError(Exception):
     """Transient failure talking to the API: RQ retries the job with backoff."""
+
+
+class DanfseRetryError(Exception):
+    """The DANFSe generator is unavailable: RQ retries the job with backoff."""
 
 
 def _http_client_factory(base_url: str) -> Callable[[LoadedCertificate], NfseClient]:
@@ -42,6 +52,16 @@ def _http_client_factory(base_url: str) -> Callable[[LoadedCertificate], NfseCli
 NFSE_CLIENT_FACTORY: Callable[[str], Callable[[LoadedCertificate], NfseClient]] = (
     _http_client_factory
 )
+
+
+def _http_danfse_client(settings: Settings) -> DanfseClient | None:
+    if not settings.danfse_url:
+        return None
+    return HttpDanfseClient(settings.danfse_url, settings.danfse_timeout_seconds)
+
+
+# Replaceable in tests: ``(settings) -> DanfseClient | None`` (None = not configured).
+DANFSE_CLIENT_FACTORY: Callable[[Settings], DanfseClient | None] = _http_danfse_client
 
 
 @lru_cache
@@ -106,6 +126,38 @@ def emit_nfse(request_id: str) -> str:
     with factory() as session:
         outcome = emission(session, uuid.UUID(request_id), context)
         session.commit()
+        if outcome == "authorized":
+            _chain_danfse(session, settings, uuid.UUID(request_id))
     if outcome == "unavailable":
         raise EmissionRetryError("API indisponível; nova tentativa agendada")
+    return outcome
+
+
+def _chain_danfse(session: Session, settings: Settings, request_id: uuid.UUID) -> None:
+    """Queue the DANFSe once the NFS-e is committed. Never raises: re-emitting is not an option."""
+    try:
+        get_queue(settings).enqueue_danfse(request_id)
+    except EnqueueError:
+        request = session.get(ServiceRequest, request_id)
+        if request is None:
+            return
+        record(session, tenant_id=request.tenant_id, actor="system", acao="danfse_enqueue_failed",
+               entidade="service_requests", entidade_id=request.id,
+               detalhes={}, resultado="error")  # fmt: skip
+        session.commit()
+
+
+def generate_danfse(request_id: str) -> str:
+    """Render the DANFSe of an issued NFS-e. Retried only when the generator is unavailable."""
+    settings = get_settings()
+    factory = _factory(settings.database_url.get_secret_value())
+    context = DanfseContext(
+        client=DANFSE_CLIENT_FACTORY(settings),
+        storage=FileDocumentStorage(settings.storage_dir),
+    )
+    with factory() as session:
+        outcome = danfse_generation(session, uuid.UUID(request_id), context)
+        session.commit()
+    if outcome == "unavailable":
+        raise DanfseRetryError("Gerador de DANFSe indisponível; nova tentativa agendada")
     return outcome

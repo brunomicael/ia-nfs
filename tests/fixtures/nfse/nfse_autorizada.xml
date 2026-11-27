@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- NFS-e fictícia escrita à mão para testes (sem dados reais; CNPJ/CPF de exemplo). -->
+<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.01">
+  <infNFSe Id="NFS31062002211222333000181000000000000126110000000001">
+    <xLocEmi>Belo Horizonte</xLocEmi>
+    <xLocPrestacao>Belo Horizonte</xLocPrestacao>
+    <nNFSe>1</nNFSe>
+    <cLocIncid>3106200</cLocIncid>
+    <xLocIncid>Belo Horizonte</xLocIncid>
+    <xTribNac>Pintura</xTribNac>
+    <verAplic>SefinNacional_1.0</verAplic>
+    <ambGer>2</ambGer>
+    <tpEmis>1</tpEmis>
+    <procEmi>1</procEmi>
+    <cStat>100</cStat>
+    <dhProc>2026-11-24T10:00:00-03:00</dhProc>
+    <nDFSe>1</nDFSe>
+    <emit>
+      <CNPJ>11222333000181</CNPJ>
+      <IM>12345</IM>
+      <xNome>Silva Pinturas Ltda</xNome>
+      <enderNac>
+        <xLgr>Rua Exemplo</xLgr>
+        <nro>100</nro>
+        <xBairro>Centro</xBairro>
+        <cMun>3106200</cMun>
+        <UF>MG</UF>
+        <CEP>30110000</CEP>
+      </enderNac>
+    </emit>
+    <valores>
+      <vBC>1500.00</vBC>
+      <vLiq>1500.00</vLiq>
+    </valores>
+    <DPS versao="1.01">
+      <infDPS Id="DPS310620021122233300018100001000000000000001">
+        <tpAmb>2</tpAmb>
+        <dhEmi>2026-11-24T09:59:00-03:00</dhEmi>
+        <verAplic>contabil-ai-0.1</verAplic>
+        <serie>1</serie>
+        <nDPS>1</nDPS>
+        <dCompet>2026-11-24</dCompet>
+        <tpEmit>1</tpEmit>
+        <cLocEmi>3106200</cLocEmi>
+        <prest>
+          <CNPJ>11222333000181</CNPJ>
+          <regTrib>
+            <opSimpNac>3</opSimpNac>
+            <regApTribSN>1</regApTribSN>
+            <regEspTrib>0</regEspTrib>
+          </regTrib>
+        </prest>
+        <toma>
+          <CPF>52998224725</CPF>
+          <xNome>Cliente Exemplo</xNome>
+        </toma>
+        <serv>
+          <locPrest>
+            <cLocPrestacao>3106200</cLocPrestacao>
+          </locPrest>
+          <cServ>
+            <cTribNac>070101</cTribNac>
+            <xDescServ>Serviço de pintura</xDescServ>
+          </cServ>
+        </serv>
+        <valores>
+          <vServPrest>
+            <vServ>1500.00</vServ>
+          </vServPrest>
+          <trib>
+            <tribMun>
+              <tribISSQN>1</tribISSQN>
+              <tpRetISSQN>1</tpRetISSQN>
+            </tribMun>
+            <totTrib>
+              <indTotTrib>0</indTotTrib>
+            </totTrib>
+          </trib>
+        </valores>
+      </infDPS>
+    </DPS>
+  </infNFSe>
+</NFSe>

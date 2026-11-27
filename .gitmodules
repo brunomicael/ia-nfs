@@ -1,0 +1,3 @@
+[submodule "government/calculadora-rtc-gerador-danfse"]
+	path = government/calculadora-rtc-gerador-danfse
+	url = https://github.com/receitafederal/calculadora-rtc-gerador-danfse

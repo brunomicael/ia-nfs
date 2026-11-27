@@ -2,8 +2,8 @@ from decimal import Decimal
 
 import pytest
 
-from database.models import NfseDraft
-from modules.review.service import build_snapshot, can_approve, suggest_question
+from database.models import AuditLog, NfseDraft
+from modules.review.service import _describe, build_snapshot, can_approve, suggest_question
 
 
 def draft(dps: str | None = "<DPS/>", errors: list[str] | None = None) -> NfseDraft:
@@ -51,3 +51,22 @@ def test_snapshot_is_exact_and_changes_with_the_draft() -> None:
     assert len(base["dps_sha256"]) == 64 and base["tomador"] == {"nome": "João"}
     assert build_snapshot(draft()) == base
     assert build_snapshot(draft(dps="<DPS>outra</DPS>")) != base
+
+
+@pytest.mark.parametrize(
+    ("acao", "detalhes", "resultado", "fragment", "ok"),
+    [
+        ("danfse_started", {}, "ok", "Geração do DANFSe iniciada", True),
+        ("danfse_generated", {"sha256": "ab"}, "ok", "DANFSe gerado", True),
+        ("danfse_failed", {"motivo": "infNFSe Id is empty"}, "ok", "infNFSe Id is empty", False),
+        ("danfse_unavailable", {"motivo": "fora do ar"}, "ok", "indisponível: fora do ar", False),
+        ("danfse_enqueue_failed", {}, "error", "não foi enfileirada", False),
+        ("danfse_retry_requested", {}, "ok", "Nova geração do DANFSe", True),
+        ("danfse_retry_requested", {}, "refused", "Nova geração do DANFSe", False),
+    ],
+)
+def test_danfse_events_are_described_for_the_timeline(
+    acao: str, detalhes: dict[str, str], resultado: str, fragment: str, ok: bool
+) -> None:
+    text, success = _describe(AuditLog(acao=acao, detalhes=detalhes, resultado=resultado))
+    assert fragment in text and success is ok

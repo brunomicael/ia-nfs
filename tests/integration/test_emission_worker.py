@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from apps.worker import jobs
 from core.config import get_settings
-from database.models import Document, ServiceRequest
+from database.models import AuditLog, Document, ServiceRequest
 from modules.nfse.certificates import LoadedCertificate, env_password_name
 from modules.nfse.client import FakeNfseClient, NfseClient, authorized
 from modules.nfse.response_handler import Unavailable
@@ -95,6 +95,8 @@ class Fixture:
             return lambda certificate: self.api
 
         mp.setattr(jobs, "NFSE_CLIENT_FACTORY", factory)
+        self.next_queue = FakeJobQueue()  # where the DANFSe job is chained to
+        mp.setattr(jobs, "get_queue", lambda settings: self.next_queue)
 
     def status(self) -> str:
         with Session(self.engine) as s:
@@ -121,6 +123,21 @@ def test_approved_request_is_emitted_by_a_real_worker(rq_env: tuple[Queue, Redis
     assert job.result == "authorized" and fx.status() == "issued"
     with Session(fx.engine) as s:
         assert {d.tipo for d in s.scalars(select(Document))} == {"dps_xml", "nfse_xml"}
+    assert [str(r) for r in fx.next_queue.danfses] == [fx.request_id]
+
+
+def test_a_broken_queue_after_authorization_keeps_issued_and_does_not_reemit(
+    rq_env: tuple[Queue, Redis, Fixture],
+) -> None:
+    queue, redis, fx = rq_env
+    fx.next_queue.fail = True
+    job = queue.enqueue(EMISSION_JOB, fx.request_id)
+    SimpleWorker([queue], connection=redis).work(burst=True)
+    assert job.is_finished and job.result == "authorized" and fx.status() == "issued"
+    assert len(fx.api.sent) == 1
+    with Session(fx.engine) as s:
+        failed = s.scalars(select(AuditLog).where(AuditLog.acao == "danfse_enqueue_failed")).all()
+        assert len(failed) == 1 and failed[0].resultado == "error"
 
 
 def test_an_unavailable_api_fails_the_job_so_rq_retries_it(
@@ -132,3 +149,4 @@ def test_an_unavailable_api_fails_the_job_so_rq_retries_it(
     SimpleWorker([queue], connection=redis).work(burst=True)
     assert job.is_failed and "EmissionRetryError" in (job.exc_info or "")
     assert fx.status() == "approved_emission"  # state untouched; the retry looks up first
+    assert fx.next_queue.danfses == []

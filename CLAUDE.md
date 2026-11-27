@@ -55,9 +55,9 @@ Estas regras valem para todo o código. Se uma tarefa parecer exigir quebrá-las
 | F5 | Preparação e validação da DPS (XML + XSD) | ✅ etapa 6 (DPS 1.01 não assinada, validada offline contra os XSDs oficiais) |
 | F6 | Fila de revisão do gestor (painel) — editar, aprovar, rejeitar | ✅ etapas 5 e 6 (fila, detalhe, editar rascunho com versões, aprovar/rejeitar/cancelar) |
 | F7 | Emissão da NFS-e em Produção Restrita após aprovação | ✅ etapa 7 (formato JSON da API e suposições fiscais ainda a confirmar com `tests/manual/emit_restrita.py`) |
-| F8 | Geração do DANFSe (PDF) via gerador oficial | — etapa 8 |
+| F8 | Geração do DANFSe (PDF) via gerador oficial | ✅ etapa 8 (gerador oficial tag 1.0.0; testado com NFS-e escrita à mão, falta uma NFS-e real de Produção Restrita) |
 | F9 | Envio ao cliente pelo WhatsApp **somente** por ação do gestor | — etapa 9 |
-| F10 | Auditoria e histórico por solicitação | 🟡 parcial (cadastros, login, recebimento, IA, toda transição de estado e aprovações auditados, com linha do tempo no detalhe; emissão e envio nas etapas 7 e 9) |
+| F10 | Auditoria e histórico por solicitação | 🟡 parcial (cadastros, login, recebimento, IA, toda transição de estado e aprovações auditados, com linha do tempo no detalhe; emissão e DANFSe nas etapas 7 e 8; envio na 9) |
 | F11 | Prévia informativa de CBS/IBS via Calculadora RTC – Simples Nacional (código aberto da Receita) | — etapa 6b |
 
 ### Fora do escopo (não implementar)
@@ -136,7 +136,7 @@ Meta Cloud API ──► POST /webhooks/whatsapp ──► valida assinatura, de
                         send_to_client() → WhatsApp → status = sent
 ```
 
-Containers do `docker-compose.yml`: `api`, `worker`, `postgres`, `redis` (**existem hoje**); `danfse` (etapa 8) e `rtc-simples` (etapa 6b) ainda não existem.
+Containers do `docker-compose.yml`: `api`, `worker`, `postgres`, `redis`, `danfse` (**existem hoje**; `danfse` só na rede interna); `rtc-simples` (etapa 6b) ainda não existe.
 
 Estado do pipeline do worker: os passos 1 a 4 estão implementados (identificação do cliente, contexto, LLM com saída estruturada e regras de negócio); o 5 (montar DPS e validar XSD) está implementado na etapa 6, o 5b é a etapa 6b, o 6 (`awaiting_review`) acontece já na análise, com o rascunho e a DPS prontos, e o 7 é opcional.
 
@@ -175,7 +175,7 @@ ia-nfs/
 │   ├── ai_settings/         ✅ service (chave/modelos/limites/alertas), usage (consumo mensal)
 │   ├── review/              ✅ service (fila, detalhe, linha do tempo, aprovar/rejeitar/cancelar, snapshot de aprovação)
 │   ├── nfse/                ✅ etapa 6: dps_input, checks, fiscal_mapping, dps_builder, numbering, xsd_validator, messages, drafts; etapa 7: certificates, signer, client/http_client (mTLS), response_handler, emission
-│   ├── danfse/              ⏳ etapa 8
+│   ├── danfse/              ✅ etapa 8: client (DanfseClient/Fake), http_client, generation (issued → ready_to_send)
 │   ├── rtc/                 ⏳ etapa 6b
 │   ├── delivery/            ⏳ etapa 9: send_to_client() — único ponto de envio ao cliente
 │   └── documents/           ✅ etapa 7: DocumentStorage (arquivos + SHA-256), save_document
@@ -184,7 +184,7 @@ ia-nfs/
 │   ├── models/tables.py     ✅ 17 tabelas
 │   └── migrations/versions/ ✅ 0001–0004
 ├── resources/nfse/xsd/      ✅ XSDs oficiais 1.01 fixados (README com origem/hash, MANIFEST.sha256)
-├── government/              ⏳ submodules da Receita (etapas 6b e 8)
+├── government/              ✅ calculadora-rtc-gerador-danfse (submodule, tag 1.0.0); ⏳ RTC Simples (etapa 6b)
 ├── scripts/                 ✅ bootstrap_office.py, seed.py, check.sh
 └── tests/
     ├── unit/                ✅
@@ -377,6 +377,7 @@ Código aberto publicado pela Receita no GitHub (Portaria Cotec nº 342/2026, li
 - Repositório `calculadora-rtc-gerador-danfse`, rodando como container `danfse` no compose.
 - Chamado **somente** com o XML da NFS-e autorizada. Endpoint conforme README do repositório (na arquitetura: `POST /api/danfse`, `Content-Type: application/xml`). Confirmar no README da versão usada e usar o healthcheck documentado.
 - Guardar o PDF em `documents` com hash.
+- **Implementado (etapa 8):** submodule `government/calculadora-rtc-gerador-danfse` na tag `1.0.0` (commit `8d79e6b`), sem modificação; serviço `danfse` com healthcheck `GET /health/ready`. Contrato confirmado no README/Swagger da tag e contra o container: `POST /api/danfse?stc=0`, corpo = XML da NFS-e, `200 application/pdf`; erros `400 {"sucesso": false, "mensagem": ...}` (o gerador também devolve 400 para erros internos). Após a autorização, o job `emit_nfse` enfileira `generate_danfse` (`modules/danfse/generation.py`), que lê só o `nfse_xml` com hash conferido, exige `%PDF-` na resposta, guarda `danfse_pdf` (mesma chave, origem `gerador_danfse`) e leva `issued → ready_to_send` (nada é enviado). Indisponível → RQ repete (30 s/2 min/5 min); recusa ou `DANFSE_URL` vazia → fica `issued` com o motivo; gestor usa "Gerar DANFSe novamente". Situação do DANFSe derivada de `documents` + auditoria (sem tabela nova).
 
 ---
 
@@ -429,18 +430,19 @@ Estado: ✅ implementado · ⏳ planejado (etapa).
 | ✅ | GET | `/session` | autenticado | Usuário atual e token CSRF para a API JSON |
 | ✅ | CRUD | `/clients`, `/clients/{id}/contacts`, `/clients/{id}/invoice-profiles` | gestor | Cadastros (JSON; `DELETE` de cliente/perfil desativa) |
 | ✅ | GET/POST | `/panel/clients/...` | gestor | Telas de cadastros (clientes, contatos, perfis) |
-| ✅ | GET | `/health` | infra | Saúde: banco, Redis, escritório; DANFSe e RTC como `not_configured` até existirem |
+| ✅ | GET | `/health` | infra | Saúde: banco, Redis, escritório; DANFSe por `/health/ready` do gerador (não afeta o status geral); RTC `not_configured` até existir |
 | ✅ | GET | `/panel/queue` | gestor/operador | Fila de revisão (ordem por antiguidade; filtros por status e cliente) |
 | ✅ | GET | `/panel/requests/{id}` | gestor/operador | Detalhe: mensagens, extração da IA, rascunho, DPS (XML), erros de validação, versões, linha do tempo |
 | ✅ | PATCH | `/requests/{id}/draft` | gestor/operador | Editar rascunho (nova versão; regenera e revalida a DPS) |
 | ✅ | POST | `/panel/requests/{id}/draft` | gestor/operador | Formulário de edição do rascunho (aceita `1.500,00`) |
 | ✅ | POST | `/requests/{id}/approve` | gestor | Aprovar emissão (exige DPS válida; registra a aprovação e enfileira o job `emit_nfse`; não transmite na requisição) |
 | ✅ | POST | `/requests/{id}/retry-emission` | gestor | Nova tentativa de emissão (`approved_emission` ou `blocked_credentialing`) |
+| ✅ | POST | `/requests/{id}/retry-danfse` | gestor | Nova geração do DANFSe (só `issued`; enfileira o job, 409 nos demais estados) |
 | ✅ | POST | `/requests/{id}/reject` | gestor | Rejeitar com motivo |
 | ⏳ 9 | POST | `/requests/{id}/send` | gestor | Enviar ao cliente (texto editável + anexos) |
 | ✅ | POST | `/requests/{id}/cancel` | gestor | Cancelar solicitação |
-| ✅ | POST | `/panel/requests/{id}/approve\|reject\|cancel` | gestor | Ações pelo painel (formulários com CSRF) |
-| ✅ | GET | `/documents/{id}` | gestor/operador | Download de XML/PDF (404 entre escritórios; confere o SHA-256) |
+| ✅ | POST | `/panel/requests/{id}/approve\|reject\|cancel\|retry-emission\|retry-danfse` | gestor | Ações pelo painel (formulários com CSRF) |
+| ✅ | GET | `/documents/{id}` | gestor/operador | Download de XML/PDF (404 entre escritórios; confere o SHA-256); `?inline=1` exibe o DANFSe no navegador |
 | ✅ | GET/PUT | `/settings/ai` | gestor | Configurar chave da Claude API, modelos, limite mensal (PUT testa a chave antes de salvar) |
 | ✅ | GET | `/settings/ai/usage` | gestor | Consumo de tokens do mês por modelo |
 | ✅ | GET/POST | `/panel/settings/ai` | gestor | Tela Configurações → Inteligência artificial |
@@ -492,8 +494,8 @@ Estado: ✅ implementado · ⏳ planejado (etapa).
 - [x] Falha de rede: retentativa com backoff e consulta prévia para evitar duplicidade.
 
 ### F8 — DANFSe
-- [ ] PDF gerado pelo container oficial a partir do XML autorizado e salvo com hash.
-- [ ] Gestor visualiza o PDF no painel antes de enviar.
+- [x] PDF gerado pelo container oficial a partir do XML autorizado e salvo com hash. _(testado com o container e uma NFS-e escrita à mão; repetir com uma NFS-e real de Produção Restrita)_
+- [x] Gestor visualiza o PDF no painel antes de enviar.
 
 ### F9 — Envio ao cliente
 - [ ] Só ocorre via botão do gestor; texto da mensagem é editável.
@@ -527,7 +529,7 @@ Implementar em etapas pequenas, com testes passando ao fim de cada uma. Não ava
 6. ✅ **DPS** (concluída em 2026-11-24; arquivada em `openspec/changes/archive/2026-11-24-etapa-6-dps`) — builder, XSDs oficiais, validação, edição de rascunho no painel.
 6b. **Prévia RTC Simples** — submodule fixado, script de build da base offline, container `rtc-simples`, `RtcCalculator`, tabela `tax_calculations`, bloco na tela de revisão, testes de regressão.
 7. **Emissão** — reaproveita o `CredentialStore` (criado na etapa 4) para o certificado A1, assinatura, cliente mTLS, tratamento de respostas, idempotência. Testes com respx; teste real manual em Produção Restrita.
-8. **DANFSe** — container, cliente HTTP, armazenamento do PDF.
+8. ✅ **DANFSe** (implementada em 2026-11-27; mudança `openspec/changes/etapa-8-danfse`, a arquivar) — container, cliente HTTP, armazenamento do PDF.
 9. **Envio ao cliente** — `send_to_client`, janela de 24 h / template, status de entrega, teste da guarda.
 10. **Fechamento** — auditoria completa, README com setup, roteiro de teste ponta a ponta.
 
@@ -553,14 +555,15 @@ Portão de qualidade local: `scripts/check.sh` (ruff + mypy + pytest). Setup: `R
 - Convenções do código: e-mails de usuário em minúsculas; CNPJ sem máscara; alíquota de ISS em percentual (0–5, `Decimal`); telefone único por escritório; clientes/perfis são desativados, não apagados.
 - Escritório único: `core/tenancy.py` (`get_office`), `scripts/bootstrap_office.py` (`bootstrap_office`, roda no start do container `api`; variáveis `OFFICE_*`); `/health` informa `office` (`ok`/`not_configured`); o painel mostra o nome do escritório.
 - Dev: `SEED_PASSWORD=... [SEED_CONTACT_PHONE=...] uv run python -m scripts.seed` (só `APP_ENV=dev`) reutiliza o bootstrap e cria operador demo, 5 clientes, contatos e perfis; `SEED_CONTACT_PHONE` vira o contato autorizado do primeiro cliente (teste real via WhatsApp).
+- DANFSe (etapa 8): `modules/danfse/` (`DanfseClient`, `HttpDanfseClient`, `FakeDanfseClient`, `generate_danfse`); job `apps.worker.jobs.generate_danfse` encadeado após `emit_nfse` autorizado (fila quebrada → auditoria `danfse_enqueue_failed`, sem reemitir); `review.service.retry_danfse`/`start_danfse`/`danfse_status`; bloco "DANFSe" no detalhe com o PDF embutido. Teste manual: `tests/manual/danfse_container.py` (`RUN_DANFSE_CONTAINER=1`, roda num container na rede do compose).
 - Testes: `tests/unit` (sem serviços) e `tests/integration` (PostgreSQL/Redis do Compose; `docker compose up -d postgres redis`; fixtures `engine`, `session`, `app_client`).
 - Specs vigentes em `openspec/specs/` (20): `ai-extraction`, `ai-settings`, `app-configuration`, `client-registry`, `credential-store`, `data-persistence`, `dps-generation`, `document-storage`, `dps-validation`, `draft-editing`, `health-monitoring`, `inbound-processing`, `nfse-api-client`, `nfse-emission`, `nfse-signing`, `office-setup`, `panel-authentication`, `request-workflow`, `review-queue`, `whatsapp-webhook`.
-- Qualidade: `scripts/check.sh` roda ruff, mypy (estrito em `core`, `modules`, `database`) e pytest; 854 testes passando em 2026-11-24 (inclui a suíte F3 de 33 mensagens e workers RQ reais).
+- Qualidade: `scripts/check.sh` roda ruff, mypy (estrito em `core`, `modules`, `database`) e pytest; 930 testes passando em 2026-11-27 (inclui a suíte F3 de 33 mensagens e workers RQ reais).
 - Comandos: `uv sync`, `scripts/check.sh`, `uv run alembic upgrade head`, `docker compose up -d --build`.
 - O que já funciona de ponta a ponta: login do gestor → cadastro de clientes/contatos/perfis → chave da IA do escritório no painel → mensagem assinada no webhook → mensagem gravada sem duplicar → solicitação analisada pela IA → `awaiting_review`/`awaiting_info`/`needs_human` no banco (ainda sem tela de fila). Nada é enviado ao cliente. **Ainda não verificado:** o caminho com a chave real da Anthropic (sem chave de desenvolvimento no ambiente de teste); os testes usam provedor falso e a recusa de chave inválida foi confirmada contra a API real.
 - Todo trabalho novo segue o ciclo OpenSpec acima; ao concluir uma etapa, atualizar esta seção e o status.
 
-**Status:** etapas 1 a 7 implementadas (a 7 arquivada em `openspec/changes/archive/2026-11-24-etapa-7-emissao`; falta o teste real em Produção Restrita); ajuste de escritório único aplicado (arquivado em `openspec/changes/archive/2026-11-24-mvp-escritorio-unico`) · próxima: etapa 6b (prévia CBS/IBS) ou 8 (DANFSe).
+**Status:** etapas 1 a 8 implementadas (a 7 arquivada em `openspec/changes/archive/2026-11-24-etapa-7-emissao`, falta o teste real em Produção Restrita; a 8 na mudança `openspec/changes/etapa-8-danfse`, a arquivar); ajuste de escritório único aplicado (arquivado em `openspec/changes/archive/2026-11-24-mvp-escritorio-unico`) · próxima: etapa 6b (prévia CBS/IBS, depende dos pontos 6 e 7 da seção 18) ou 9 (envio ao cliente).
 
 ## 15. Convenções
 
@@ -615,7 +618,8 @@ NFSE_BASE_URL=                   # URL da Produção Restrita conforme manual vi
 NFSE_XSD_VERSION=1.01            # versão dos XSDs em resources/nfse/xsd/ (ver README da pasta)
 CERTS_DIR=/run/secrets/certs
 
-DANFSE_URL=                      # etapa 8: http://danfse:8080
+DANFSE_URL=                      # gerador DANFSe oficial; no compose o padrão é http://danfse:8080
+DANFSE_TIMEOUT_SECONDS=30
 RTC_SIMPLES_URL=                 # etapa 6b: http://rtc-simples:8080 (porta conforme README oficial)
 RTC_SIMPLES_PROFILE=offline               # offline | online
 RTC_TIMEOUT_SECONDS=5

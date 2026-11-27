@@ -1,6 +1,8 @@
 from collections.abc import Iterator
 
+import httpx
 import pytest
+import respx
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
@@ -72,3 +74,34 @@ def test_health_office_ok_with_single_office(engine: Engine) -> None:
         s.commit()
     again = client_with(database_url=url, redis_url=REDIS).get("/health")
     assert again.status_code == 200 and again.json()["checks"]["office"] == "not_configured"
+
+
+DANFSE = "http://danfse:8080"
+
+
+@pytest.fixture
+def generator() -> Iterator[respx.MockRouter]:
+    with respx.mock(assert_all_called=False) as router:
+        router.route(host="testserver").pass_through()
+        yield router
+
+
+def test_danfse_ready_is_ok(generator: respx.MockRouter) -> None:
+    route = generator.get(f"{DANFSE}/health/ready").respond(200, json={"status": "ok"})
+    resp = client_with(database_url=GOOD_DB, redis_url=REDIS, danfse_url=DANFSE + "/").get(
+        "/health"
+    )
+    assert resp.status_code == 200 and resp.json()["checks"]["danfse"] == "ok"
+    assert route.called
+
+
+@pytest.mark.parametrize("failure", ["503", "timeout"])
+def test_danfse_unavailable_keeps_overall_200(generator: respx.MockRouter, failure: str) -> None:
+    route = generator.get(f"{DANFSE}/health/ready")
+    if failure == "503":
+        route.respond(503, json={"status": "unavailable"})
+    else:
+        route.side_effect = httpx.ConnectTimeout("no answer")
+    resp = client_with(database_url=GOOD_DB, redis_url=REDIS, danfse_url=DANFSE).get("/health")
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "ok" and resp.json()["checks"]["danfse"] == "unavailable"

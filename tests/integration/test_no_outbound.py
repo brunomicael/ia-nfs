@@ -14,10 +14,14 @@ from sqlalchemy.orm import Session
 from apps.api.routers.whatsapp import get_dedup, get_job_queue
 from core.config import get_settings
 from database.models import Client, ClientContact, Message, ServiceRequest, Tenant
+from modules.danfse.generation import DanfseContext, generate_danfse
+from modules.danfse.http_client import HttpDanfseClient
+from modules.documents.storage import FileDocumentStorage, save_document
 from modules.requests.intake import process_inbound_message
 from modules.whatsapp.dedup import InMemoryDedupCache
 from modules.whatsapp.queue import FakeJobQueue
 from modules.whatsapp.signature import compute_signature
+from tests.integration.review_world import World
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "tests" / "fixtures" / "whatsapp"
@@ -105,3 +109,33 @@ def test_intake_code_has_no_outbound_client() -> None:
             elif isinstance(node, ast.ImportFrom) and node.module:
                 names = [node.module.split(".")[0]]
             assert not banned_imports & set(names), (path, names)
+
+
+def test_issued_to_ready_to_send_only_talks_to_the_danfse_generator(
+    session: Session, tmp_path: Path
+) -> None:
+    """Step 8: generating the DANFSe and reaching ``ready_to_send`` sends nothing to the client."""
+    nfse_xml = (ROOT / "tests/fixtures/nfse/nfse_autorizada.xml").read_bytes()
+    dps_xml = (ROOT / "tests/fixtures/nfse/dps_valid.xml").read_bytes()
+    storage = FileDocumentStorage(tmp_path)
+    request = World(session).request("issued")
+    save_document(session, storage, request, "dps_xml", dps_xml)
+    save_document(session, storage, request, "nfse_xml", nfse_xml, chave_acesso="3" * 50)
+    with respx.mock(assert_all_called=True) as router:  # any other host would raise
+        route = router.post("http://danfse:8080/api/danfse").respond(
+            200, content=b"%PDF-1.7 ok", headers={"Content-Type": "application/pdf"}
+        )
+        ctx = DanfseContext(HttpDanfseClient("http://danfse:8080"), storage)
+        assert generate_danfse(session, request.id, ctx) == "generated"
+        assert router.calls.call_count == 1
+        assert route.calls.last.request.content == nfse_xml  # never the DPS
+    session.refresh(request)
+    assert request.status == "ready_to_send"
+    assert not session.scalars(select(Message).where(Message.direcao == "out")).all()
+
+
+def test_danfse_code_has_no_path_to_whatsapp() -> None:
+    for path in (ROOT / "modules" / "danfse").rglob("*.py"):
+        source = path.read_text()
+        assert "graph.facebook.com" not in source, path
+        assert "modules.whatsapp" not in source and "modules.delivery" not in source, path

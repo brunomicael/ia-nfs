@@ -12,6 +12,8 @@ INBOUND_JOB = "apps.worker.jobs.process_inbound_message"
 ANALYSIS_JOB = "apps.worker.jobs.analyze_request"
 EMISSION_JOB = "apps.worker.jobs.emit_nfse"
 EMISSION_RETRY_INTERVALS = [30, 120, 300]  # seconds; transient failures only
+DANFSE_JOB = "apps.worker.jobs.generate_danfse"
+DANFSE_RETRY_INTERVALS = [30, 120, 300]  # seconds; generator unavailable only
 QUEUE_NAME = "default"
 
 
@@ -25,6 +27,8 @@ class JobQueue(Protocol):
     def enqueue_analysis(self, request_id: uuid.UUID, delay_seconds: int) -> None: ...
 
     def enqueue_emission(self, request_id: uuid.UUID) -> None: ...
+
+    def enqueue_danfse(self, request_id: uuid.UUID) -> None: ...
 
 
 @lru_cache
@@ -64,6 +68,17 @@ class RqJobQueue:
         except Exception as exc:
             raise EnqueueError("could not enqueue emission job") from exc
 
+    def enqueue_danfse(self, request_id: uuid.UUID) -> None:
+        try:
+            self._queue.enqueue(
+                DANFSE_JOB,
+                str(request_id),
+                job_timeout=120,
+                retry=Retry(max=len(DANFSE_RETRY_INTERVALS), interval=DANFSE_RETRY_INTERVALS),
+            )
+        except Exception as exc:
+            raise EnqueueError("could not enqueue DANFSe job") from exc
+
 
 class FakeJobQueue:
     """Records enqueued message ids; set ``fail`` to simulate a broken queue."""
@@ -72,6 +87,7 @@ class FakeJobQueue:
         self.enqueued: list[uuid.UUID] = []
         self.analyses: list[tuple[uuid.UUID, int]] = []
         self.emissions: list[uuid.UUID] = []
+        self.danfses: list[uuid.UUID] = []
         self.fail = fail
 
     def enqueue_inbound(self, message_id: uuid.UUID) -> None:
@@ -88,3 +104,8 @@ class FakeJobQueue:
         if self.fail:
             raise EnqueueError("queue unavailable")
         self.emissions.append(request_id)
+
+    def enqueue_danfse(self, request_id: uuid.UUID) -> None:
+        if self.fail:
+            raise EnqueueError("queue unavailable")
+        self.danfses.append(request_id)

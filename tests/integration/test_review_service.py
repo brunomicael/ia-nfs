@@ -1,12 +1,14 @@
 import uuid
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from core.workflow.machine import InvalidTransitionError, transition
-from database.models import Approval, AuditLog, LlmCall
+from database.models import Approval, AuditLog, LlmCall, ServiceRequest
+from modules.documents.storage import FileDocumentStorage, save_document
 from modules.review import service
 from modules.review.service import (
     ApprovalBlockedError,
@@ -310,3 +312,77 @@ def test_pending_count_counts_what_needs_attention(w: World) -> None:
         w.request(status)
     assert service.pending_count(w.session, w.gestor) == 3
     _ = datetime.now(UTC)
+
+
+# ---- DANFSe situation (derived from documents and audit) ----
+
+
+def _danfse_event(w: World, r: ServiceRequest, acao: str, minute: int, **detalhes: object) -> None:
+    w.session.add(
+        AuditLog(
+            tenant_id=r.tenant_id, actor="system", acao=acao, entidade="service_requests",
+            entidade_id=str(r.id), detalhes=detalhes,
+            resultado="ok",
+            created_at=datetime(2026, 11, 24, 12, minute, tzinfo=UTC),
+        )
+    )  # fmt: skip
+    w.session.flush()
+
+
+def test_danfse_status_only_for_issued_and_ready_to_send(w: World) -> None:
+    assert service.get_detail(w.session, w.gestor, w.request("awaiting_review").id).danfse is None
+    issued = service.get_detail(w.session, w.gestor, w.request("issued").id)
+    assert issued.danfse is not None and issued.danfse.situacao == "pendente"
+    assert issued.can_retry_danfse is True
+    ready = service.get_detail(w.session, w.gestor, w.request("ready_to_send").id)
+    assert ready.can_retry_danfse is False
+
+
+def test_danfse_status_follows_the_last_outcome(w: World) -> None:
+    r = w.request("issued")
+    _danfse_event(w, r, "danfse_unavailable", 1, motivo="fora do ar")
+    d = service.get_detail(w.session, w.gestor, r.id).danfse
+    assert d is not None and d.situacao == "pendente" and "fora do ar" in (d.motivo or "")
+    _danfse_event(w, r, "danfse_started", 2)
+    _danfse_event(w, r, "danfse_failed", 2, motivo="infNFSe Id is empty")
+    d = service.get_detail(w.session, w.gestor, r.id).danfse
+    assert d is not None and d.situacao == "erro" and d.motivo == "infNFSe Id is empty"
+    _danfse_event(w, r, "danfse_retry_requested", 3)
+    d = service.get_detail(w.session, w.gestor, r.id).danfse
+    assert d is not None and d.situacao == "pendente" and d.motivo is None
+    _danfse_event(w, r, "danfse_enqueue_failed", 4)
+    d = service.get_detail(w.session, w.gestor, r.id).danfse
+    assert d is not None and d.situacao == "erro" and "Fila" in (d.motivo or "")
+
+
+def test_refused_retry_does_not_hide_the_error(w: World) -> None:
+    r = w.request("issued")
+    _danfse_event(w, r, "danfse_failed", 1, motivo="recusado")
+    w.session.add(
+        AuditLog(
+            tenant_id=r.tenant_id, actor="system", acao="danfse_retry_requested",
+            entidade="service_requests", entidade_id=str(r.id), detalhes={},
+            resultado="refused", created_at=datetime(2026, 11, 24, 12, 5, tzinfo=UTC),
+        )
+    )  # fmt: skip
+    w.session.flush()
+    d = service.get_detail(w.session, w.gestor, r.id).danfse
+    assert d is not None and d.situacao == "erro"
+
+
+def test_danfse_status_is_generated_with_the_pdf(w: World, tmp_path: Path) -> None:
+    r = w.request("ready_to_send")
+    doc = save_document(w.session, FileDocumentStorage(tmp_path), r, "danfse_pdf", b"%PDF-1.4")
+    d = service.get_detail(w.session, w.gestor, r.id).danfse
+    assert d is not None and d.situacao == "gerado" and d.document is not None
+    assert d.document.id == doc.id
+
+
+def test_retry_danfse_refuses_other_states_and_audits(w: World) -> None:
+    r = w.request("ready_to_send")
+    with pytest.raises(service.RetryNotAllowedError):
+        service.retry_danfse(w.session, w.gestor, r.id)
+    [entry] = w.session.scalars(
+        select(AuditLog).where(AuditLog.acao == "danfse_retry_requested")
+    ).all()
+    assert entry.resultado == "refused" and entry.actor == str(w.gestor.id)

@@ -7,6 +7,7 @@ Especificação completa em [`CLAUDE.md`](CLAUDE.md). Mudanças planejadas com O
 Requisitos: Python 3.12, [uv](https://docs.astral.sh/uv/), Docker.
 
 ```bash
+git submodule update --init               # gerador DANFSe oficial em government/
 uv sync                                   # instala dependências (inclui dev)
 cp .env.example .env                      # ajuste conforme necessário (nunca versionar o .env)
 docker compose up -d postgres redis       # banco e fila para desenvolvimento/testes
@@ -16,12 +17,11 @@ uv run alembic upgrade head               # cria as tabelas (usa DATABASE_URL do
 ### Stack completa em containers
 
 ```bash
-docker compose up -d --build              # api, worker, postgres, redis
+docker compose up -d --build              # api, worker, postgres, redis, danfse
 curl localhost:8000/health                # {"status":"ok","checks":{...}}
 ```
 
-O container `api` aplica as migrações ao iniciar. Os containers `danfse` e `rtc-simples`
-entram nas etapas 8 e 6b.
+O container `api` aplica as migrações ao iniciar. O container `rtc-simples` entra na etapa 6b.
 
 ## Escritório único de teste
 
@@ -104,8 +104,42 @@ não duplica nada.
   `chaveAcesso`, `nfseXmlGZipB64`, `erro/erros`) é uma suposição tratada por um leitor tolerante
   (`modules/nfse/response_handler.py`). Confirme com `tests/manual/emit_restrita.py`
   (`RUN_NFSE_RESTRICTED=1`, certificado real) junto com as suposições fiscais de `fiscal_mapping.py`.
-- Download dos XMLs: `GET /documents/{id}` (gestor e operador do mesmo escritório). DANFSe e envio ao
-  cliente ficam para as etapas 8 e 9.
+- Download dos XMLs: `GET /documents/{id}` (gestor e operador do mesmo escritório). O envio ao cliente
+  fica para a etapa 9.
+
+## DANFSe (etapa 8)
+
+- **Gerador oficial.** [`receitafederal/calculadora-rtc-gerador-danfse`](https://github.com/receitafederal/calculadora-rtc-gerador-danfse)
+  (Receita Federal do Brasil, licença MIT — ver `government/calculadora-rtc-gerador-danfse/LICENSE`),
+  submodule em `government/` fixado na tag **`1.0.0`** (commit `8d79e6b2f7fad6375340afcb51c85ed370c64a14`),
+  **sem modificação**. Roda como serviço `danfse` do Compose (só rede interna, `http://danfse:8080`),
+  com healthcheck em `GET /health/ready`. Endpoint usado (README e Swagger da tag):
+  `POST /api/danfse?stc=0`, corpo = XML da NFS-e (`Content-Type: application/xml`), resposta `application/pdf`;
+  erros `400` com `{"sucesso": false, "mensagem": ...}`.
+- **Fluxo.** Quando a NFS-e é autorizada (`issued`), o worker enfileira `generate_danfse`, que lê **somente**
+  o XML da NFS-e guardado (hash conferido), chama o gerador, confere que a resposta é um PDF, guarda
+  `danfse_pdf` em `documents` (SHA-256, mesma chave de acesso) e leva a solicitação a `ready_to_send`.
+  Nada é enviado ao cliente. Gerador fora do ar → retentativa automática (30 s, 2 min, 5 min); XML recusado
+  ou `DANFSE_URL` vazia → continua `issued` com o motivo no detalhe e o botão
+  **Gerar DANFSe novamente** (`POST /requests/{id}/retry-danfse`, só gestor).
+- **Painel.** O detalhe mostra o PDF embutido (`GET /documents/{id}?inline=1`) e o link de download.
+- **Ressalvas.** O Dockerfile oficial usa `alpine:latest` e compila com `GOARCH=amd64`: o código está
+  fixado pelo commit, mas a imagem base não; em ARM é preciso emulação. O gerador também devolve `400`
+  para erros internos, por isso a recusa não tem retentativa automática.
+- **Teste manual contra o container** (o `danfse` não expõe porta ao host):
+  ```bash
+  docker compose up -d danfse
+  docker run --rm --network ia-nfs_default -v "$PWD":/src -w /src \
+    -e RUN_DANFSE_CONTAINER=1 -e DANFSE_URL=http://danfse:8080 \
+    ia-nfs-api python -m tests.manual.danfse_container [nfse.xml] [saida.pdf]
+  ```
+  Resultado em 2026-11-27 (tag `1.0.0`): `/health/ready` 200; a fixture escrita à mão
+  `tests/fixtures/nfse/nfse_autorizada.xml` gerou um PDF de 79.743 bytes (`%PDF-1.7`, página única,
+  "Ambiente de Homologação — NFS-e SEM VALIDADE JURÍDICA", chave, prestador, tomador, serviço e
+  valores corretos). XML malformado → `400 {"sucesso":false,"mensagem":"XML syntax error ..."}`.
+  Ainda falta repetir com uma NFS-e real autorizada em Produção Restrita (depende do teste da etapa 7).
+- **Atualização** (manual): ler as notas da nova tag → `git -C government/calculadora-rtc-gerador-danfse checkout <tag>`
+  → rodar `tests/manual/danfse_container.py` → `docker compose up -d --build danfse`.
 
 ## Fila de revisão e workflow (etapa 5)
 
@@ -173,6 +207,8 @@ Veja `.env.example`. Pontos importantes:
 - `DATABASE_URL` é obrigatória; a aplicação não inicia sem ela.
 - `SESSION_SECRET` assina o cookie de sessão; obrigatório fora de `APP_ENV=dev` (em dev é gerado a cada início).
 - `NFSE_BASE_URL`, `CERTS_DIR` e `STORAGE_DIR` (etapa 7): ver a seção de emissão.
+- `DANFSE_URL` e `DANFSE_TIMEOUT_SECONDS` (etapa 8): no Compose o padrão é `http://danfse:8080`;
+  vazia fora dele, o DANFSe fica "não configurado" e a nota continua `issued`.
 - `NFSE_AMBIENTE` só aceita `producao_restrita`; qualquer outro valor (inclusive `producao`)
   bloqueia a inicialização.
 - A chave da Claude API é do escritório e é cadastrada no painel (etapa 4), não no `.env`.

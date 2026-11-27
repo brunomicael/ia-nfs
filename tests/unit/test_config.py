@@ -26,6 +26,17 @@ def test_valid_configuration() -> None:
     assert s.rtc_timeout_seconds == 5.0
 
 
+def test_danfse_defaults_and_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    s = make(database_url=DB)
+    assert s.danfse_url == ""
+    assert s.danfse_timeout_seconds == 30.0
+    monkeypatch.setenv("DANFSE_URL", "http://danfse:8080")
+    monkeypatch.setenv("DANFSE_TIMEOUT_SECONDS", "12.5")
+    s = make(database_url=DB)
+    assert s.danfse_url == "http://danfse:8080"
+    assert s.danfse_timeout_seconds == 12.5
+
+
 def test_reads_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DATABASE_URL", DB)
     assert make().database_url.get_secret_value() == DB

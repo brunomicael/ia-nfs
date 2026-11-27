@@ -34,6 +34,10 @@ NOTICES = {
         "Emissão aprovada, mas a fila está indisponível. Use «Tentar emitir novamente»."
     ),
     "retry": "Nova tentativa de emissão enviada para processamento.",
+    "danfse": "Nova geração do DANFSe enviada para processamento.",
+    "danfse_noqueue": (
+        "A fila está indisponível; a geração do DANFSe não foi enfileirada. Tente de novo."
+    ),
     "rejected": "Solicitação rejeitada.",
     "cancelled": "Solicitação cancelada.",
 }
@@ -132,6 +136,19 @@ def retry_emission(
         return _detail_page(request, db, user, request_id, status_code=409, error=str(exc))
     queued = service.start_emission(db, queue, request_id)
     done = "retry" if queued else "approved_noqueue"
+    return RedirectResponse(f"/panel/requests/{request_id}?done={done}", status_code=303)
+
+
+@router.post("/requests/{request_id}/retry-danfse")
+def retry_danfse(
+    request: Request, request_id: uuid.UUID, db: Db, user: Gestor, queue: Queue
+) -> Response:
+    try:
+        service.retry_danfse(db, user, request_id)
+    except service.RetryNotAllowedError as exc:
+        return _detail_page(request, db, user, request_id, status_code=409, error=str(exc))
+    queued = service.start_danfse(db, queue, request_id)
+    done = "danfse" if queued else "danfse_noqueue"
     return RedirectResponse(f"/panel/requests/{request_id}?done={done}", status_code=303)
 
 

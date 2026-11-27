@@ -1,4 +1,4 @@
-"""JSON actions on service requests: approve, reject, cancel (gestor only, CSRF header)."""
+"""JSON actions on service requests: approve, retries, reject, cancel (gestor only, CSRF)."""
 
 import uuid
 from typing import Annotated
@@ -65,6 +65,18 @@ def retry_emission(request_id: uuid.UUID, db: Db, user: Gestor, queue: Queue) ->
     queued = service.start_emission(db, queue, request_id)
     return JSONResponse({"id": str(request_id), "status": "approved_emission",
                          "emission_queued": queued})  # fmt: skip
+
+
+@router.post("/{request_id}/retry-danfse")
+def retry_danfse(request_id: uuid.UUID, db: Db, user: Gestor, queue: Queue) -> JSONResponse:
+    try:
+        service.retry_danfse(db, user, request_id)
+    except service.RequestNotFoundError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=404)
+    except service.RetryNotAllowedError as exc:
+        return _conflict(str(exc))
+    queued = service.start_danfse(db, queue, request_id)  # commits, then queues
+    return JSONResponse({"id": str(request_id), "status": "issued", "danfse_queued": queued})
 
 
 @router.post("/{request_id}/reject")

@@ -6,6 +6,7 @@ x-app: &app
     REDIS_URL: redis://redis:6379/0
     NFSE_AMBIENTE: ${NFSE_AMBIENTE:-producao_restrita}
     NFSE_BASE_URL: ${NFSE_BASE_URL:-}
+    DANFSE_URL: ${DANFSE_URL:-http://danfse:8080}
     CERTS_DIR: /run/secrets/certs
     STORAGE_DIR: /data/documents
     CREDENTIAL_MASTER_KEY: ${CREDENTIAL_MASTER_KEY:-}
@@ -46,6 +47,18 @@ services:
     depends_on:
       api:
         condition: service_healthy
+  # Official DANFSe generator (Receita Federal, MIT), pinned as a git submodule; not modified.
+  # Internal network only: reached by api/worker at http://danfse:8080.
+  danfse:
+    build: ./government/calculadora-rtc-gerador-danfse
+    environment:
+      LOG_LEVEL: info
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8080/health/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
   postgres:
     image: postgres:16
     environment:

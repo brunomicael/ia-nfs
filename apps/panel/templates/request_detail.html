@@ -99,7 +99,7 @@
 </div>
 {% endif %}
 
-{% if d.emission or r.status in ("approved_emission", "blocked_credentialing", "emission_error", "issued") %}
+{% if d.emission or r.status in ("approved_emission", "blocked_credentialing", "emission_error", "issued", "ready_to_send") %}
 <div class="card">
   <h2>Emissão da NFS-e <span class="muted">· Produção Restrita</span></h2>
   {% if r.status == "approved_emission" and not d.emission %}<p>Emissão aprovada; aguardando o processamento.</p>{% endif %}
@@ -119,6 +119,29 @@
   <form method="post" action="/panel/requests/{{ r.id }}/retry-emission">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <button type="submit">Tentar emitir novamente</button>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if d.danfse %}
+<div class="card">
+  <h2>DANFSe <span class="muted">· gerador oficial da Receita Federal</span></h2>
+  {% if d.danfse.situacao == "gerado" %}
+  <p>DANFSe gerado. Confira o documento antes de enviar ao cliente.
+    <a href="/documents/{{ d.danfse.document.id }}">Baixar PDF</a></p>
+  <object class="danfse-preview" data="/documents/{{ d.danfse.document.id }}?inline=1" type="application/pdf" width="100%" height="720">
+    <p>O navegador não exibiu o PDF. <a href="/documents/{{ d.danfse.document.id }}">Baixar o DANFSe</a>.</p>
+  </object>
+  {% elif d.danfse.situacao == "erro" %}
+  <div class="errors"><strong>Falha na geração do DANFSe</strong><br>{{ d.danfse.motivo }}</div>
+  {% else %}
+  <p>Geração do DANFSe pendente.{% if d.danfse.motivo %} <span class="muted">{{ d.danfse.motivo }}</span>{% endif %}</p>
+  {% endif %}
+  {% if user.papel == "gestor" and d.can_retry_danfse %}
+  <form method="post" action="/panel/requests/{{ r.id }}/retry-danfse">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit">Gerar DANFSe novamente</button>
   </form>
   {% endif %}
 </div>

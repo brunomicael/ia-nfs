@@ -23,7 +23,9 @@ from core.workflow.states import (
     CANCELLED,
     EDITABLE_DRAFT_STATES,
     FINAL,
+    ISSUED,
     NEEDS_HUMAN,
+    READY_TO_SEND,
     REJECTED,
 )
 from database.models import (
@@ -179,6 +181,13 @@ class ApprovalCheck:
     reason: str | None
 
 
+@dataclass(frozen=True)
+class DanfseStatus:
+    situacao: str  # "gerado" | "erro" | "pendente"
+    motivo: str | None = None
+    document: Document | None = None
+
+
 @dataclass
 class RequestDetail:
     request: ServiceRequest
@@ -199,6 +208,51 @@ class RequestDetail:
     emission: NfseEmission | None = None
     documents: list[Document] = field(default_factory=list)
     can_retry_emission: bool = False
+    danfse: DanfseStatus | None = None
+    can_retry_danfse: bool = False
+
+
+# Outcome events of a DANFSe attempt (at most one per job transaction, so ordering ties within
+# a transaction never matter). "started" is not an outcome and is left out on purpose.
+DANFSE_OUTCOME_EVENTS = (
+    "danfse_failed",
+    "danfse_unavailable",
+    "danfse_enqueue_failed",
+    "danfse_retry_requested",
+)
+
+
+def danfse_status(
+    session: Session, request: ServiceRequest, documents: list[Document]
+) -> DanfseStatus | None:
+    """Derived DANFSe situation of an ``issued``/``ready_to_send`` request (no extra table)."""
+    if request.status not in (ISSUED, READY_TO_SEND):
+        return None
+    pdfs = [d for d in documents if d.tipo == "danfse_pdf"]
+    if pdfs:
+        return DanfseStatus("gerado", document=pdfs[-1])
+    last = session.scalar(
+        select(AuditLog)
+        .where(
+            AuditLog.tenant_id == request.tenant_id,
+            AuditLog.entidade == "service_requests",
+            AuditLog.entidade_id == str(request.id),
+            AuditLog.acao.in_(DANFSE_OUTCOME_EVENTS),
+            AuditLog.resultado != "refused",
+        )
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        .limit(1)
+    )
+    if last is None or last.acao == "danfse_retry_requested":
+        return DanfseStatus("pendente")
+    details = last.detalhes or {}
+    if last.acao == "danfse_unavailable":
+        return DanfseStatus(
+            "pendente", f"{details.get('motivo')}; nova tentativa automática agendada"
+        )
+    if last.acao == "danfse_enqueue_failed":
+        return DanfseStatus("erro", "Fila indisponível: a geração do DANFSe não foi enfileirada")
+    return DanfseStatus("erro", str(details.get("motivo") or "Falha na geração do DANFSe"))
 
 
 def get_request(session: Session, user: User, request_id: uuid.UUID) -> ServiceRequest:
@@ -277,6 +331,18 @@ def _describe(entry: AuditLog) -> tuple[str, bool]:
             return "Nova tentativa de emissão pedida", entry.resultado != "refused"
         case "emission_enqueue_failed":
             return "Fila indisponível: a emissão não foi enfileirada", False
+        case "danfse_started":
+            return "Geração do DANFSe iniciada", ok
+        case "danfse_generated":
+            return "DANFSe gerado", ok
+        case "danfse_failed":
+            return f"Falha na geração do DANFSe: {d.get('motivo')}", False
+        case "danfse_unavailable":
+            return f"Gerador de DANFSe indisponível: {d.get('motivo')}; nova tentativa", False
+        case "danfse_enqueue_failed":
+            return "Fila indisponível: a geração do DANFSe não foi enfileirada", False
+        case "danfse_retry_requested":
+            return "Nova geração do DANFSe pedida", entry.resultado != "refused"
         case _:
             return entry.acao, ok
 
@@ -378,6 +444,8 @@ def get_detail(session: Session, user: User, request_id: uuid.UUID) -> RequestDe
         emission=emission,
         documents=documents,
         can_retry_emission=request.status in (APPROVED_EMISSION, BLOCKED_CREDENTIALING),
+        danfse=danfse_status(session, request, documents),
+        can_retry_danfse=request.status == ISSUED,
     )
 
 
@@ -449,6 +517,40 @@ def start_emission(session: Session, queue: JobQueue, request_id: uuid.UUID) -> 
         queue.enqueue_emission(request_id)
     except EnqueueError:
         record(session, tenant_id=tenant_id, actor="system", acao="emission_enqueue_failed",
+               entidade="service_requests", entidade_id=request_id,
+               detalhes={}, resultado="error")  # fmt: skip
+        session.commit()
+        return False
+    return True
+
+
+def retry_danfse(session: Session, user: User, request_id: uuid.UUID) -> ServiceRequest:
+    """Ask for a new DANFSe generation (``issued`` only). Generation itself runs in the worker."""
+    request = get_request(session, user, request_id)
+    refused = request.status != ISSUED
+    record(session, tenant_id=request.tenant_id, actor=str(user.id),
+           acao="danfse_retry_requested", entidade="service_requests",
+           entidade_id=request.id, detalhes={"status": request.status},
+           resultado="refused" if refused else "ok")  # fmt: skip
+    if refused:
+        raise RetryNotAllowedError(
+            "O DANFSe só pode ser gerado de novo para solicitações com a NFS-e emitida "
+            "e ainda sem DANFSe"
+        )
+    return request
+
+
+def start_danfse(session: Session, queue: JobQueue, request_id: uuid.UUID) -> bool:
+    """Commit, then queue the DANFSe generation. A broken queue is audited, never raised."""
+    request = session.get(ServiceRequest, request_id)
+    if request is None:
+        return False
+    tenant_id = request.tenant_id
+    session.commit()
+    try:
+        queue.enqueue_danfse(request_id)
+    except EnqueueError:
+        record(session, tenant_id=tenant_id, actor="system", acao="danfse_enqueue_failed",
                entidade="service_requests", entidade_id=request_id,
                detalhes={}, resultado="error")  # fmt: skip
         session.commit()

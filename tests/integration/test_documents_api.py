@@ -85,3 +85,25 @@ def test_tampered_file_is_refused_with_an_integrity_error(ctx: Ctx) -> None:
     resp = ctx.session(ctx.gestor).get(f"/documents/{ctx.ids['xml']}")
     assert resp.status_code == 500 and "integridade" in resp.json()["detail"]
     assert b"trocado" not in resp.content
+
+
+def test_danfse_can_be_shown_inline(ctx: Ctx) -> None:
+    resp = ctx.session(ctx.operador).get(f"/documents/{ctx.ids['pdf']}?inline=1")
+    assert resp.status_code == 200 and resp.content == b"%PDF-1.4 test"
+    assert resp.headers["content-type"] == "application/pdf"
+    assert resp.headers["content-disposition"].startswith("inline;")
+    plain = ctx.session(ctx.gestor).get(f"/documents/{ctx.ids['pdf']}")
+    assert plain.headers["content-disposition"].startswith("attachment;")
+
+
+def test_inline_is_ignored_for_xml(ctx: Ctx) -> None:
+    resp = ctx.session(ctx.gestor).get(f"/documents/{ctx.ids['xml']}?inline=1")
+    assert resp.status_code == 200 and resp.headers["content-disposition"].startswith("attachment;")
+
+
+def test_inline_keeps_office_isolation_and_integrity(ctx: Ctx) -> None:
+    gestor = ctx.session(ctx.gestor)
+    assert gestor.get(f"/documents/{ctx.ids['foreign']}?inline=1").status_code == 404
+    (ctx.root / ctx.pdf.caminho).write_bytes(b"%PDF-1.4 trocado")
+    resp = gestor.get(f"/documents/{ctx.ids['pdf']}?inline=1")
+    assert resp.status_code == 500 and b"trocado" not in resp.content
