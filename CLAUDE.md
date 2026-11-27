@@ -529,7 +529,7 @@ Implementar em etapas pequenas, com testes passando ao fim de cada uma. Não ava
 6. ✅ **DPS** (concluída em 2026-11-24; arquivada em `openspec/changes/archive/2026-11-24-etapa-6-dps`) — builder, XSDs oficiais, validação, edição de rascunho no painel.
 6b. **Prévia RTC Simples** — submodule fixado, script de build da base offline, container `rtc-simples`, `RtcCalculator`, tabela `tax_calculations`, bloco na tela de revisão, testes de regressão.
 7. **Emissão** — reaproveita o `CredentialStore` (criado na etapa 4) para o certificado A1, assinatura, cliente mTLS, tratamento de respostas, idempotência. Testes com respx; teste real manual em Produção Restrita.
-8. ✅ **DANFSe** (implementada em 2026-11-27; mudança `openspec/changes/etapa-8-danfse`, a arquivar) — container, cliente HTTP, armazenamento do PDF.
+8. ✅ **DANFSe** (concluída em 2026-11-27; arquivada em `openspec/changes/archive/2026-11-27-etapa-8-danfse`) — container, cliente HTTP, armazenamento do PDF.
 9. **Envio ao cliente** — `send_to_client`, janela de 24 h / template, status de entrega, teste da guarda.
 10. **Fechamento** — auditoria completa, README com setup, roteiro de teste ponta a ponta.
 
@@ -557,13 +557,13 @@ Portão de qualidade local: `scripts/check.sh` (ruff + mypy + pytest). Setup: `R
 - Dev: `SEED_PASSWORD=... [SEED_CONTACT_PHONE=...] uv run python -m scripts.seed` (só `APP_ENV=dev`) reutiliza o bootstrap e cria operador demo, 5 clientes, contatos e perfis; `SEED_CONTACT_PHONE` vira o contato autorizado do primeiro cliente (teste real via WhatsApp).
 - DANFSe (etapa 8): `modules/danfse/` (`DanfseClient`, `HttpDanfseClient`, `FakeDanfseClient`, `generate_danfse`); job `apps.worker.jobs.generate_danfse` encadeado após `emit_nfse` autorizado (fila quebrada → auditoria `danfse_enqueue_failed`, sem reemitir); `review.service.retry_danfse`/`start_danfse`/`danfse_status`; bloco "DANFSe" no detalhe com o PDF embutido. Teste manual: `tests/manual/danfse_container.py` (`RUN_DANFSE_CONTAINER=1`, roda num container na rede do compose).
 - Testes: `tests/unit` (sem serviços) e `tests/integration` (PostgreSQL/Redis do Compose; `docker compose up -d postgres redis`; fixtures `engine`, `session`, `app_client`).
-- Specs vigentes em `openspec/specs/` (20): `ai-extraction`, `ai-settings`, `app-configuration`, `client-registry`, `credential-store`, `data-persistence`, `dps-generation`, `document-storage`, `dps-validation`, `draft-editing`, `health-monitoring`, `inbound-processing`, `nfse-api-client`, `nfse-emission`, `nfse-signing`, `office-setup`, `panel-authentication`, `request-workflow`, `review-queue`, `whatsapp-webhook`.
+- Specs vigentes em `openspec/specs/` (21): `ai-extraction`, `ai-settings`, `app-configuration`, `client-registry`, `credential-store`, `danfse-generation`, `data-persistence`, `dps-generation`, `document-storage`, `dps-validation`, `draft-editing`, `health-monitoring`, `inbound-processing`, `nfse-api-client`, `nfse-emission`, `nfse-signing`, `office-setup`, `panel-authentication`, `request-workflow`, `review-queue`, `whatsapp-webhook`.
 - Qualidade: `scripts/check.sh` roda ruff, mypy (estrito em `core`, `modules`, `database`) e pytest; 930 testes passando em 2026-11-27 (inclui a suíte F3 de 33 mensagens e workers RQ reais).
 - Comandos: `uv sync`, `scripts/check.sh`, `uv run alembic upgrade head`, `docker compose up -d --build`.
 - O que já funciona de ponta a ponta: login do gestor → cadastro de clientes/contatos/perfis → chave da IA do escritório no painel → mensagem assinada no webhook → mensagem gravada sem duplicar → solicitação analisada pela IA → `awaiting_review`/`awaiting_info`/`needs_human` no banco (ainda sem tela de fila). Nada é enviado ao cliente. **Ainda não verificado:** o caminho com a chave real da Anthropic (sem chave de desenvolvimento no ambiente de teste); os testes usam provedor falso e a recusa de chave inválida foi confirmada contra a API real.
 - Todo trabalho novo segue o ciclo OpenSpec acima; ao concluir uma etapa, atualizar esta seção e o status.
 
-**Status:** etapas 1 a 8 implementadas (a 7 arquivada em `openspec/changes/archive/2026-11-24-etapa-7-emissao`, falta o teste real em Produção Restrita; a 8 na mudança `openspec/changes/etapa-8-danfse`, a arquivar); ajuste de escritório único aplicado (arquivado em `openspec/changes/archive/2026-11-24-mvp-escritorio-unico`) · próxima: etapa 6b (prévia CBS/IBS, depende dos pontos 6 e 7 da seção 18) ou 9 (envio ao cliente).
+**Status:** etapas 1 a 8 implementadas (a 7 arquivada em `openspec/changes/archive/2026-11-24-etapa-7-emissao`, falta o teste real em Produção Restrita; a 8 arquivada em `openspec/changes/archive/2026-11-27-etapa-8-danfse`); ajuste de escritório único aplicado (arquivado em `openspec/changes/archive/2026-11-24-mvp-escritorio-unico`) · próxima: etapa 6b (prévia CBS/IBS, depende dos pontos 6 e 7 da seção 18) ou 9 (envio ao cliente).
 
 ## 15. Convenções
 
