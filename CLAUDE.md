@@ -346,8 +346,8 @@ Código aberto publicado pela Receita no GitHub (Portaria Cotec nº 342/2026, li
 
 **Implantação**
 - Repositório como submodule em `government/calculadora-rtc-simples-nacional`, **fixado numa tag/commit**. Não modificar o código; manter `LICENSE` e créditos à Receita Federal. Registrar a versão usada no README e em `tax_calculations.versao_app`.
-- Container `rtc-simples` construído a partir do Dockerfile/instruções do README oficial. Seguir o README para versão do Java (o documento de arquitetura cita Java 25; leituras de terceiros citam Java 21 — vale o README da tag fixada).
-- Usar o **perfil offline** (SQLite somente leitura), que exige gerar a base antes. Criar `scripts/build_rtc_simples.sh` que gera a base e a imagem. Se a geração da base for inviável no ambiente local, usar temporariamente o perfil online e registrar isso no README.
+- Container `rtc-simples` construído a partir das instruções do README oficial. Na tag `1.0.2`: **Java 25**, Spring Boot 4.1.2, Maven Wrapper, JAR `target/api-simples-nacional.jar`, API em `http://localhost:8082/api` (métricas na 9103), **sem Dockerfile no repositório** — o Dockerfile é nosso (fora do submodule, sem modificar o código da Receita).
+- Usar o **perfil offline** (SQLite somente leitura em `./calculadora/db/calculadora-pro.db`), que exige gerar a base antes com `./mvnw flyway:migrate -Dflyway.configFiles=./flyway/flyway-pro.conf` usando a pasta `flyway/` do `calculadora-rtc-regime-regular` (ver ponto 7 da seção 18). Criar `scripts/build_rtc_simples.sh` que gera a base e a imagem. Se a geração da base for inviável no ambiente local, usar temporariamente o perfil online e registrar isso no README.
 - Healthcheck no compose; `/health` da API inclui o status do `rtc-simples`.
 
 **Endpoints** (conforme documento de arquitetura — confirmar nomes e corpo no README da tag fixada antes de codar):
@@ -620,7 +620,7 @@ CERTS_DIR=/run/secrets/certs
 
 DANFSE_URL=                      # gerador DANFSe oficial; no compose o padrão é http://danfse:8080
 DANFSE_TIMEOUT_SECONDS=30
-RTC_SIMPLES_URL=                 # etapa 6b: http://rtc-simples:8080 (porta conforme README oficial)
+RTC_SIMPLES_URL=                 # etapa 6b: http://rtc-simples:8082 (porta do README da tag 1.0.2; caminhos sob /api)
 RTC_SIMPLES_PROFILE=offline               # offline | online
 RTC_TIMEOUT_SECONDS=5
 STORAGE_DIR=/data/documents
@@ -662,5 +662,7 @@ Métricas de aceite:
 3. Se o gestor quer receber notificação no próprio WhatsApp a cada nova solicitação ou só pelo painel.
 4. Texto do template da Meta para envio fora da janela de 24 h.
 5. ~~Política para mensagens de áudio~~ **Definido e implementado (etapa 4):** áudio vai para `needs_human`; a interface `SpeechToText` existe só como declaração (implementação nula), sem transcrição nem download de mídia por ora.
-6. Para cada cliente de teste: anexo do Simples, opção de apuração de IBS/CBS (no DAS ou regime regular) e cClassTrib/NBS de cada serviço — necessários para a prévia RTC.
-7. Qual tag da Calculadora RTC – Simples Nacional fixar (a mais recente estável na data de início da etapa 6b).
+6. **Pendente (adiado pelo responsável em 2026-11-27):** para cada cliente de teste, anexo do Simples, opção de apuração de IBS/CBS (no DAS ou regime regular) e cClassTrib/NBS de cada serviço — necessários para a prévia RTC. A etapa 6b pode ser implementada e testada com dados fictícios; sem esses dados, a prévia dos clientes reais fica `indisponivel` ou com o alerta de opção não informada.
+7. ~~Qual tag da Calculadora RTC – Simples Nacional fixar~~ **Definido em 2026-11-27** (tags mais recentes publicadas; revisar se surgir tag nova até o início da 6b):
+   - `receitafederal/calculadora-rtc-simples-nacional` → tag **`1.0.2`** (commit `f90b6525e6d5823e784baecfc6fef0ad2f04b74f`, 2026-11-18; MIT). Única outra tag: `0.0.6`.
+   - A base offline é gerada pelos scripts Flyway do **outro** repositório `receitafederal/calculadora-rtc-regime-regular` (diretório `flyway/`, ADR001/ADR009 da calculadora) → tag **`1.7.3`** (commit `354241487cc78173aa4836084b4a29c4da29d353`, 2026-11-26; inclui `V0071` cálculo do Simples para NF-e/NFS-e e `V0074` vigências de NBS/indicador de operação). Fixar também como submodule (só os scripts são usados) e registrar as duas versões em `tax_calculations.versao_app`/`versao_base` via `GET /api/versao`.
