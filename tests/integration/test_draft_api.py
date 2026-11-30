@@ -7,7 +7,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
-from database.models import NfseDraft, ServiceRequest
+from apps.api.routers.whatsapp import get_job_queue
+from database.models import AuditLog, NfseDraft, ServiceRequest
+from modules.whatsapp.queue import FakeJobQueue
 from tests.integration.review_world import PASSWORD, World
 
 
@@ -76,7 +78,7 @@ def test_both_roles_can_edit(ctx: Ctx, role: str) -> None:
     assert resp.status_code == 200
     body = resp.json()
     assert body == {"versao": 2, "valida": True, "erros": [], "dps_gerada": True,
-                    "status": "awaiting_review"}  # fmt: skip
+                    "status": "awaiting_review", "previa_enfileirada": True}  # fmt: skip
     assert ctx.count("review") == 2
 
 
@@ -136,3 +138,44 @@ def test_other_office_and_unknown_ids_are_404(ctx: Ctx, engine: Engine) -> None:
     headers = ctx.login(ctx.gestor)
     assert ctx.session.patch(f"/requests/{uuid.uuid4()}/draft", json={"valor": "1.00"},
                              headers=headers).status_code == 404  # fmt: skip
+
+
+# ---- CBS/IBS preview trigger (step 6b) ----
+
+
+def test_valid_edit_queues_the_preview_of_the_new_version(
+    ctx: Ctx, job_queue: FakeJobQueue
+) -> None:
+    assert ctx.patch("review", {"valor": "1600.00"}).status_code == 200
+    assert job_queue.rtc_previews == [(ctx.ids["review"], 2)]
+
+
+def test_invalid_edit_queues_nothing(ctx: Ctx, job_queue: FakeJobQueue) -> None:
+    assert ctx.patch("review", {"valor": "-1"}).status_code == 422
+    assert job_queue.rtc_previews == []
+
+
+def test_broken_queue_keeps_the_edit_and_is_audited(ctx: Ctx, app_client: TestClient) -> None:
+    app_client.app.dependency_overrides[get_job_queue] = lambda: FakeJobQueue(fail=True)  # type: ignore[attr-defined]
+    resp = ctx.patch("review", {"valor": "1600.00"})
+    assert resp.status_code == 200 and resp.json()["previa_enfileirada"] is False
+    assert ctx.count("review") == 2
+    with Session(ctx.engine) as s:
+        assert s.scalars(
+            select(AuditLog).where(AuditLog.acao == "rtc_preview_enqueue_failed")
+        ).one()
+
+
+def test_panel_edit_queues_the_preview(ctx: Ctx, job_queue: FakeJobQueue) -> None:
+    ctx.login(ctx.gestor)
+    page = f"/panel/requests/{ctx.ids['review']}"
+    m = re.search(r'name="csrf_token" value="([^"]+)"', ctx.session.get(page).text)
+    assert m
+    form = {
+        "csrf_token": m[1],
+        "valor": "1.700,00",
+        "descricao": "Pintura",
+        "profile_id": str(ctx.profile_id),
+    }
+    assert ctx.session.post(f"{page}/draft", data=form).status_code == 303
+    assert [v for _, v in job_queue.rtc_previews] == [2]

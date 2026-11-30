@@ -77,7 +77,7 @@ def health(settings: Annotated[Settings, Depends(get_settings)]) -> JSONResponse
         "office": check_office(settings.database_url.get_secret_value()),
         "redis": check_redis(settings.redis_url.get_secret_value()),
         "danfse": check_http_service(settings.danfse_url, "/health/ready"),
-        "rtc_simples": check_http_service(settings.rtc_simples_url),
+        "rtc_simples": check_http_service(settings.rtc_simples_url, "/api/versao"),
     }
     # Only the services the MVP foundation depends on decide the overall status.
     healthy = checks["database"] == "ok" and checks["redis"] == "ok"

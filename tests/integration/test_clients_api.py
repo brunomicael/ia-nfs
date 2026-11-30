@@ -121,3 +121,21 @@ def test_other_tenant_gets_404(app_client: TestClient, seeded: None) -> None:
     assert other.put(f"/clients/{cid}", json=CLIENT, headers=h(ot)).status_code == 404
     assert other.get(f"/clients/{cid}/contacts", headers=h(ot)).status_code == 404
     assert other.get("/clients", headers=h(ot)).json() == []
+
+
+def test_profile_preview_codes(app_client: TestClient, seeded: None) -> None:
+    tok = login(app_client, "gestor.a@x.com")
+    cid = app_client.post("/clients", json=CLIENT, headers=h(tok)).json()["id"]
+    profiles = f"/clients/{cid}/invoice-profiles"
+    r = app_client.post(
+        profiles, json={**PROFILE, "c_ativ_sn": "01", "c_class_trib": "000001"}, headers=h(tok)
+    )
+    assert r.status_code == 201
+    assert (r.json()["c_ativ_sn"], r.json()["c_class_trib"]) == ("01", "000001")
+    blank = app_client.post(
+        profiles, json={**PROFILE, "c_ativ_sn": " ", "c_class_trib": ""}, headers=h(tok)
+    )
+    assert blank.status_code == 201 and blank.json()["c_ativ_sn"] is None
+    for bad in ({"c_ativ_sn": "AB"}, {"c_ativ_sn": "1"}, {"c_class_trib": "00001"}):
+        resp = app_client.post(profiles, json={**PROFILE, **bad}, headers=h(tok))
+        assert resp.status_code == 422, bad

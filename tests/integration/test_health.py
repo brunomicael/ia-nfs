@@ -105,3 +105,20 @@ def test_danfse_unavailable_keeps_overall_200(generator: respx.MockRouter, failu
     resp = client_with(database_url=GOOD_DB, redis_url=REDIS, danfse_url=DANFSE).get("/health")
     assert resp.status_code == 200
     assert resp.json()["status"] == "ok" and resp.json()["checks"]["danfse"] == "unavailable"
+
+
+RTC = "http://rtc-simples:8082"
+
+
+def test_rtc_ready_is_ok(generator: respx.MockRouter) -> None:
+    route = generator.get(f"{RTC}/api/versao").respond(200, json={"versaoApp": "1.0.2"})
+    resp = client_with(database_url=GOOD_DB, redis_url=REDIS, rtc_simples_url=RTC).get("/health")
+    assert resp.status_code == 200 and resp.json()["checks"]["rtc_simples"] == "ok"
+    assert route.called
+
+
+def test_rtc_unavailable_keeps_overall_200(generator: respx.MockRouter) -> None:
+    generator.get(f"{RTC}/api/versao").mock(side_effect=httpx.ConnectError("down"))
+    resp = client_with(database_url=GOOD_DB, redis_url=REDIS, rtc_simples_url=RTC).get("/health")
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "ok" and resp.json()["checks"]["rtc_simples"] == "unavailable"

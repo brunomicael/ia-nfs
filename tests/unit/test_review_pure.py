@@ -70,3 +70,23 @@ def test_danfse_events_are_described_for_the_timeline(
 ) -> None:
     text, success = _describe(AuditLog(acao=acao, detalhes=detalhes, resultado=resultado))
     assert fragment in text and success is ok
+
+
+@pytest.mark.parametrize(
+    ("acao", "detalhes", "resultado", "fragment", "ok"),
+    [
+        ("rtc_preview_recorded", {"status": "ok", "draft_versao": 2}, "ok",
+         "Prévia CBS/IBS calculada (versão 2)", True),
+        ("rtc_preview_recorded",
+         {"status": "indisponivel", "draft_versao": 1, "motivo": "sem alíquotas"}, "error",
+         "indisponível (versão 1): sem alíquotas", False),
+        ("rtc_preview_requested", {}, "ok", "Recálculo da prévia", True),
+        ("rtc_preview_requested", {}, "refused", "Recálculo da prévia", False),
+        ("rtc_preview_enqueue_failed", {}, "error", "não foi enfileirada", False),
+    ],
+)  # fmt: skip
+def test_rtc_events_are_described_for_the_timeline(
+    acao: str, detalhes: dict[str, object], resultado: str, fragment: str, ok: bool
+) -> None:
+    text, success = _describe(AuditLog(acao=acao, detalhes=detalhes, resultado=resultado))
+    assert fragment in text and success is ok

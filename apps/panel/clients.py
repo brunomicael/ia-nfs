@@ -16,6 +16,8 @@ from database.models import User
 from database.session import get_session
 from modules.clients import service
 from modules.clients.schemas import ClientIn, ContactIn, ProfileIn
+from modules.sn_rates import service as sn_rates
+from modules.sn_rates.schemas import ANEXOS, WITH_ISS, SnRatesIn
 
 router = APIRouter(
     prefix="/panel/clients",
@@ -102,6 +104,8 @@ def _detail(
     status: int = 200,
     contact_values: dict[str, Any] | None = None,
     contact_errors: dict[str, str] | None = None,
+    rates_values: dict[str, Any] | None = None,
+    rates_error: str | None = None,
 ) -> Response:
     return render(
         request,
@@ -113,6 +117,11 @@ def _detail(
         profiles=service.list_profiles(db, user, client_id),
         contact_values=contact_values or {},
         contact_errors=contact_errors or {},
+        sn_rates=sn_rates.list_rates(db, user, client_id),
+        anexos=ANEXOS,
+        with_iss=WITH_ISS,
+        rates_values=rates_values or {},
+        rates_error=rates_error,
     )
 
 
@@ -152,6 +161,56 @@ async def update_client(request: Request, client_id: uuid.UUID, db: Db, user: Ge
 def deactivate_client(client_id: uuid.UUID, db: Db, user: Gestor) -> Response:
     service.deactivate_client(db, user, client_id)
     return _redirect(f"/panel/clients/{client_id}")
+
+
+# ---- Simples Nacional effective rates (CBS/IBS preview input) ---------------------------
+
+
+def _rates_in(values: dict[str, Any]) -> SnRatesIn:
+    anexos: dict[str, Any] = {}
+    for anexo in ANEXOS:
+        entry: dict[str, Any] = {
+            "p_cbs": values.get(f"anexo_{anexo}_p_cbs"),
+            "p_ibs": values.get(f"anexo_{anexo}_p_ibs"),
+        }
+        if anexo in WITH_ISS:
+            entry["sem_redistribuicao_iss"] = {
+                "p_cbs": values.get(f"anexo_{anexo}_sem_p_cbs"),
+                "p_ibs": values.get(f"anexo_{anexo}_sem_p_ibs"),
+            }
+        anexos[anexo] = entry
+    fator_r = {"sim": True, "nao": False}.get(values.get("fator_r", ""))
+    return SnRatesIn.model_validate(
+        {
+            "competencia": values.get("competencia", ""),
+            "fator_r": fator_r,
+            "impedimento_sublimite": "impedimento_sublimite" in values,
+            "anexos": anexos,
+        }
+    )
+
+
+def _rates_error(exc: ValidationError) -> str:
+    first = exc.errors()[0]
+    message = str(first["msg"]).removeprefix("Value error, ")
+    return message if first["type"] == "value_error" else f"Valor inválido: {message}"
+
+
+@router.post("/{client_id}/sn-rates")
+async def save_sn_rates(request: Request, client_id: uuid.UUID, db: Db, user: Gestor) -> Response:
+    values = await _form(request)
+    try:
+        sn_rates.upsert_rates(db, user, client_id, _rates_in(values))
+        return _redirect(f"/panel/clients/{client_id}#aliquotas-sn")
+    except ValidationError as exc:
+        return _detail(request, db, user, client_id, 422, rates_values=values,
+                       rates_error=_rates_error(exc))  # fmt: skip
+
+
+@router.post("/{client_id}/sn-rates/{rates_id}/delete")
+def remove_sn_rates(client_id: uuid.UUID, rates_id: uuid.UUID, db: Db, user: Gestor) -> Response:
+    sn_rates.delete_rates(db, user, client_id, rates_id)
+    return _redirect(f"/panel/clients/{client_id}#aliquotas-sn")
 
 
 # ---- contacts ---------------------------------------------------------------------------
@@ -212,6 +271,8 @@ PROFILE_FIELDS = (
     "nbs",
     "descricao_padrao",
     "aliquota_iss",
+    "c_ativ_sn",
+    "c_class_trib",
 )
 
 
@@ -227,6 +288,8 @@ def _profile_in(values: dict[str, Any], tomador: dict[str, Any] | None) -> Profi
         retencao_iss="retencao_iss" in values,
         ativo="ativo" in values,
         tomador_padrao=tomador,  # not editable in the form; preserved as is
+        c_ativ_sn=values.get("c_ativ_sn") or None,
+        c_class_trib=values.get("c_class_trib") or None,
     )
 
 

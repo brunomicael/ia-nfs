@@ -79,6 +79,21 @@ def retry_danfse(request_id: uuid.UUID, db: Db, user: Gestor, queue: Queue) -> J
     return JSONResponse({"id": str(request_id), "status": "issued", "danfse_queued": queued})
 
 
+@router.post("/{request_id}/rtc-preview")
+def rtc_preview(request_id: uuid.UUID, db: Db, user: AnyUser, queue: Queue) -> JSONResponse:
+    """Recalculate the informational CBS/IBS preview of the current draft (gestor or operador)."""
+    try:
+        versao = service.request_rtc_preview(db, user, request_id)
+    except service.RequestNotFoundError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=404)
+    except service.PreviewNotAllowedError as exc:
+        return _conflict(str(exc))
+    queued = service.start_rtc_preview(db, queue, request_id, versao)
+    return JSONResponse(
+        {"id": str(request_id), "draft_versao": versao, "previa_enfileirada": queued}
+    )
+
+
 @router.post("/{request_id}/reject")
 def reject(request_id: uuid.UUID, body: ReasonIn, db: Db, user: Gestor) -> JSONResponse:
     try:
@@ -119,7 +134,12 @@ class DraftEditIn(BaseModel):
 
 @router.patch("/{request_id}/draft")
 def patch_draft(
-    request_id: uuid.UUID, body: DraftEditIn, db: Db, user: AnyUser, settings: Config
+    request_id: uuid.UUID,
+    body: DraftEditIn,
+    db: Db,
+    user: AnyUser,
+    settings: Config,
+    queue: Queue,
 ) -> JSONResponse:
     changes = {name: getattr(body, name) for name in body.model_fields_set}
     try:
@@ -130,12 +150,16 @@ def patch_draft(
         return _conflict(str(exc))
     except DraftEditError as exc:
         return JSONResponse({"detail": str(exc)}, status_code=422)
-    return JSONResponse(
-        {
-            "versao": result.draft.versao,
-            "valida": result.valid,
-            "erros": result.errors,
-            "dps_gerada": bool(result.draft.dps_xml),
-            "status": result.status,
-        }
-    )
+    payload = {
+        "versao": result.draft.versao,
+        "valida": result.valid,
+        "erros": result.errors,
+        "dps_gerada": bool(result.draft.dps_xml),
+        "status": result.status,
+        "previa_enfileirada": False,
+    }
+    if result.valid and result.draft.dps_xml:  # commits the edit, then queues the CBS/IBS preview
+        payload["previa_enfileirada"] = service.start_rtc_preview(
+            db, queue, request_id, result.draft.versao
+        )
+    return JSONResponse(payload)

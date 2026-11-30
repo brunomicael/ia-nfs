@@ -26,7 +26,7 @@ EXPECTED_TABLES = {
     "tenants", "tenant_settings", "llm_calls", "users", "clients", "client_contacts",
     "invoice_profiles", "client_credentials", "conversations", "messages",
     "service_requests", "nfse_drafts", "tax_calculations", "documents", "approvals",
-    "audit_logs", "dps_sequences", "nfse_emissions",
+    "audit_logs", "dps_sequences", "nfse_emissions", "sn_aliquotas_efetivas",
 }  # fmt: skip
 
 
@@ -304,3 +304,61 @@ def test_dps_migration_downgrade_removes_the_new_objects(empty_db_url: str) -> N
     cols = {c["name"] for c in inspect(engine).get_columns("nfse_drafts")}
     assert "dps_numero" not in cols and "dps_serie" not in cols
     engine.dispose()
+
+
+def test_rtc_preview_inputs_migration_up_and_down(empty_db_url: str) -> None:
+    cfg = alembic_config(empty_db_url)
+    command.upgrade(cfg, "head")
+    engine = create_engine(empty_db_url)
+    cols = {c["name"] for c in inspect(engine).get_columns("invoice_profiles")}
+    assert {"c_ativ_sn", "c_class_trib"} <= cols
+    assert "sn_aliquotas_efetivas" in inspect(engine).get_table_names()
+    command.downgrade(cfg, "0005")
+    cols = {c["name"] for c in inspect(engine).get_columns("invoice_profiles")}
+    assert "c_ativ_sn" not in cols and "c_class_trib" not in cols
+    assert "sn_aliquotas_efetivas" not in inspect(engine).get_table_names()
+    assert "nfse_emissions" in inspect(engine).get_table_names()
+    command.upgrade(cfg, "head")
+    engine.dispose()
+
+
+def test_sn_rates_are_unique_per_client_and_month(session: Session) -> None:
+    from datetime import date
+
+    from database.models import Client, SnAliquotaEfetiva
+
+    tenant = make_tenant(session)
+    client = Client(tenant_id=tenant.id, cnpj="11444777000161", razao_social="C",
+                    regime_tributario="simples_nacional", municipio_ibge="3106200",
+                    uf="MG")  # fmt: skip
+    session.add(client)
+    session.flush()
+
+    def rates(day: int = 1) -> SnAliquotaEfetiva:
+        return SnAliquotaEfetiva(tenant_id=tenant.id, client_id=client.id,
+                                 competencia=date(2026, 11, day), anexos={"III": {}})  # fmt: skip
+
+    session.add(rates())
+    session.flush()
+    session.add(rates())
+    with pytest.raises(IntegrityError):
+        session.flush()
+    session.rollback()
+
+
+def test_sn_rates_competencia_is_the_first_day(session: Session) -> None:
+    from datetime import date
+
+    from database.models import Client, SnAliquotaEfetiva
+
+    tenant = make_tenant(session)
+    client = Client(tenant_id=tenant.id, cnpj="11444777000161", razao_social="C",
+                    regime_tributario="simples_nacional", municipio_ibge="3106200",
+                    uf="MG")  # fmt: skip
+    session.add(client)
+    session.flush()
+    session.add(SnAliquotaEfetiva(tenant_id=tenant.id, client_id=client.id,
+                                  competencia=date(2026, 11, 15), anexos={}))  # fmt: skip
+    with pytest.raises(IntegrityError):
+        session.flush()
+    session.rollback()

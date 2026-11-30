@@ -7,7 +7,7 @@ Especificação completa em [`CLAUDE.md`](CLAUDE.md). Mudanças planejadas com O
 Requisitos: Python 3.12, [uv](https://docs.astral.sh/uv/), Docker.
 
 ```bash
-git submodule update --init               # gerador DANFSe oficial em government/
+git submodule update --init               # código oficial da Receita em government/ (DANFSe e RTC)
 uv sync                                   # instala dependências (inclui dev)
 cp .env.example .env                      # ajuste conforme necessário (nunca versionar o .env)
 docker compose up -d postgres redis       # banco e fila para desenvolvimento/testes
@@ -17,11 +17,12 @@ uv run alembic upgrade head               # cria as tabelas (usa DATABASE_URL do
 ### Stack completa em containers
 
 ```bash
-docker compose up -d --build              # api, worker, postgres, redis, danfse
+scripts/build_rtc_simples.sh              # imagem da Calculadora RTC (Java 25; alguns minutos)
+docker compose up -d --build              # api, worker, postgres, redis, danfse, rtc-simples
 curl localhost:8000/health                # {"status":"ok","checks":{...}}
 ```
 
-O container `api` aplica as migrações ao iniciar. O container `rtc-simples` entra na etapa 6b.
+O container `api` aplica as migrações ao iniciar.
 
 ## Escritório único de teste
 
@@ -141,6 +142,64 @@ não duplica nada.
 - **Atualização** (manual): ler as notas da nova tag → `git -C government/calculadora-rtc-gerador-danfse checkout <tag>`
   → rodar `tests/manual/danfse_container.py` → `docker compose up -d --build danfse`.
 
+## Prévia CBS/IBS — Calculadora RTC Simples Nacional (etapa 6b)
+
+- **Código oficial, fixado e sem modificação** (Receita Federal do Brasil, licença MIT — ver os `LICENSE`
+  de cada submodule):
+  - [`receitafederal/calculadora-rtc-simples-nacional`](https://github.com/receitafederal/calculadora-rtc-simples-nacional)
+    em `government/`, tag **`1.0.2`** (commit `f90b6525e6d5823e784baecfc6fef0ad2f04b74f`): a API.
+  - [`receitafederal/calculadora-rtc-regime-regular`](https://github.com/receitafederal/calculadora-rtc-regime-regular)
+    em `government/`, tag **`1.7.3`** (commit `354241487cc78173aa4836084b4a29c4da29d353`): só a pasta
+    `flyway/`, que gera a base SQLite do perfil offline (ADR001/ADR009 da calculadora).
+- **Build.** O repositório oficial não tem Dockerfile, e o Maven Wrapper vem sem `maven-wrapper.jar`;
+  por isso o `docker/rtc-simples/Dockerfile` (nosso, fora dos submodules) usa `maven:3.9-eclipse-temurin-25`,
+  roda `mvn package` e `mvn flyway:migrate -Dflyway.configFiles=./flyway/flyway-pro.conf` (README oficial,
+  seções 3 e 6) e executa o JAR com `-Dspring.profiles.active=offline` e `-XX:-UseBASE64Intrinsics`
+  (mitigação da 1.0.1). `scripts/build_rtc_simples.sh` confere os commits dos submodules (e que não há
+  alteração local) antes de construir. `VERSAO_URL` aponta para lugar nenhum: o modo offline não consulta
+  a instalação online da Receita. Serviço `rtc-simples` só na rede interna: API em `http://rtc-simples:8082/api`,
+  health em `:9103/health` (healthcheck do compose); `/health` da nossa API consulta `/api/versao`.
+- **Endpoint.** NFS-e só é calculada pelo modo **não assistido** nesta versão:
+  `POST /api/calculadora/observabilidade/simples-nacional/nao-assistido` (`tpDoc` 91, um item). O modo
+  assistido (que busca as alíquotas do PGDAS) só atende NF-e/NFC-e. As versões da app e da base vêm nos
+  cabeçalhos `x-calc-app-version` / `x-calc-db-version` e são gravadas em `tax_calculations`.
+- **Entradas** (nada vem da IA; nenhum dado do tomador): a DPS válida da versão do rascunho (competência,
+  valor, NBS, `opSimpNac`, `regApTribSN`, tributação/retenção do ISS); `cAtivSN` e `cClassTrib` do perfil
+  de nota; opção de IBS/CBS do cliente (`no_das` → `regApIBSCBSSN` 1, `regime_regular` → 3,
+  `nao_informado` → 1 com alerta); e as **alíquotas efetivas do Simples** que o gestor cadastra por
+  cliente e competência (tela do cliente ou `PUT /clients/{id}/sn-rates`). O valor 2 de `regApIBSCBSSN`
+  (CBS pelo Simples e IBS pelo regular) não tem correspondência no cadastro do MVP.
+- **Fluxo.** Quando a DPS de uma versão do rascunho fica válida (análise ou edição), o job
+  `compute_rtc_preview` é enfileirado depois do commit; timeout de 5 s e 1 retentativa. Faltando dado
+  (cliente fora do Simples, perfil sem códigos, competência sem alíquotas, `RTC_SIMPLES_URL` vazia) a prévia
+  fica `indisponivel` sem chamar a calculadora. Nada disso muda a DPS, a aprovação ou o estado
+  (garantido por teste). O detalhe mostra o bloco "Prévia CBS/IBS — informativa"; gestor e operador podem
+  recalcular (`POST /requests/{id}/rtc-preview`). A versão 1.0.2 não devolve um campo de fundamentação
+  legal no modo Simples: o painel mostra a memória de cálculo devolvida.
+- **Verificado contra o container (2026-11-27, base `V0074` de 2026-11-26).** O catálogo de atividades do
+  Simples está vazio até 2026-12-31 (15 atividades a partir de 2027-01-01; para NFS-e, `07`–`14` e `90`).
+  NFS-e com competência de **2026 recebe HTTP 422 VSN-015** ("Tipo de documento não suportado...") — a
+  prévia fica "com erro" com essa mensagem, o que é esperado: CBS/IBS no Simples começam em 2027. Com
+  competência de 2027, atividade 07, cClassTrib 000001 e Anexo III: `CALCULADO` (base 1.500,00; CBS 2,39% =
+  35,85; IBS 0,03% = 0,45). Com IBS vazio por sublimite e `regApIBSCBSSN` 1, a calculadora exige a
+  alíquota de IBS (VSN-006) e avisa da divergência.
+- **Regressão** (`tests/fiscal/rtc_regression/`, 6 casos gravados da versão fixada: Anexo III calculado,
+  atividade inadmissível na NFS-e, regime regular, sublimite, NBS desconhecido, competência 2026):
+  ```bash
+  docker compose up -d rtc-simples
+  docker run --rm --network ia-nfs_default -v "$PWD":/src -w /src -u "$(id -u):$(id -g)" -e HOME=/tmp \
+    -e RUN_RTC_REGRESSION=1 -e RTC_REGRESSION_URL=http://rtc-simples:8082 --entrypoint sh ia-nfs-api \
+    -c "pip install -q --target /tmp/pt pytest && PYTHONPATH=/tmp/pt python -m pytest -q -p no:cacheprovider tests/fiscal/rtc_regression"
+  ```
+  Resultado em 2026-11-27: 7 passed (6 casos + contagem).
+- **Atualização** (manual, nunca automática): ler as notas da nova tag → `git -C government/<repo> checkout <tag>`
+  → atualizar os commits em `scripts/build_rtc_simples.sh` → `scripts/build_rtc_simples.sh` →
+  `docker compose up -d rtc-simples` → rodar a regressão; diferenças são revisadas e, se aceitas, os casos
+  são regravados com `python -m tests.fiscal.rtc_regression.record` (mesmo `docker run`, com `RTC_SIMPLES_URL`).
+- **Dados fictícios.** O seed preenche o primeiro cliente com `cAtivSN` 07, `cClassTrib` 000001 e alíquotas
+  do Anexo III da competência corrente, **fictícios** (auditoria `seed_dados_ficticios`). Os dados reais
+  dos clientes estão pendentes (CLAUDE.md, seção 18, ponto 6).
+
 ## Fila de revisão e workflow (etapa 5)
 
 - **Fila:** `/panel/queue` (gestor e operador) lista as solicitações da mais antiga para a mais recente, com
@@ -207,6 +266,8 @@ Veja `.env.example`. Pontos importantes:
 - `DATABASE_URL` é obrigatória; a aplicação não inicia sem ela.
 - `SESSION_SECRET` assina o cookie de sessão; obrigatório fora de `APP_ENV=dev` (em dev é gerado a cada início).
 - `NFSE_BASE_URL`, `CERTS_DIR` e `STORAGE_DIR` (etapa 7): ver a seção de emissão.
+- `RTC_SIMPLES_URL` e `RTC_TIMEOUT_SECONDS` (etapa 6b): no Compose o padrão é `http://rtc-simples:8082`;
+  vazia fora dele, a prévia CBS/IBS fica "indisponível" e nada mais muda.
 - `DANFSE_URL` e `DANFSE_TIMEOUT_SECONDS` (etapa 8): no Compose o padrão é `http://danfse:8080`;
   vazia fora dele, o DANFSe fica "não configurado" e a nota continua `issued`.
 - `NFSE_AMBIENTE` só aceita `producao_restrita`; qualquer outro valor (inclusive `producao`)

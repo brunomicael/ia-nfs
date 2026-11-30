@@ -59,4 +59,46 @@
   {% endfor %}</tbody></table>
   {% else %}<p class="muted">Nenhum perfil.</p>{% endif %}
 </div>
+
+<div class="card" id="aliquotas-sn">
+  <h2>Alíquotas efetivas do Simples Nacional <span class="muted">· usadas só na prévia CBS/IBS informativa</span></h2>
+  <p class="muted">Informe as alíquotas efetivas de CBS e IBS do mês (PGDAS-D), em pontos percentuais, com até 4 casas. Uma competência já cadastrada é substituída. O sistema nunca estima esses valores.</p>
+  {% if sn_rates %}
+  <table><thead><tr><th>Competência</th><th>Anexos (CBS / IBS %)</th><th>Fator "r"</th><th>Sublimite</th><th></th></tr></thead><tbody>
+  {% for r in sn_rates %}
+    <tr><td>{{ r.competencia.strftime("%m/%Y") }}</td>
+      <td>{% for anexo, v in r.anexos.items() %}{{ anexo }}: {{ v.pCBSSN }} / {{ v.pIBSSN or "—" }}{% if v.semRedistribuicaoISS %} <span class="muted">(sem redistr. ISS {{ v.semRedistribuicaoISS.pCBSSN }} / {{ v.semRedistribuicaoISS.pIBSSN or "—" }})</span>{% endif %}{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
+      <td>{{ {True: "≥ 28%", False: "< 28%"}.get(r.fator_r, "—") }}</td>
+      <td>{{ "impedido" if r.impedimento_sublimite else "—" }}</td>
+      <td><form method="post" action="/panel/clients/{{ client.id }}/sn-rates/{{ r.id }}/delete" style="display:inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit" class="secondary">Remover</button></form></td></tr>
+  {% endfor %}</tbody></table>
+  {% else %}<p class="muted">Nenhuma competência cadastrada.</p>{% endif %}
+  <form method="post" action="/panel/clients/{{ client.id }}/sn-rates">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% if rates_error %}<div class="errors">{{ rates_error }}</div>{% endif %}
+    <div class="grid2">
+      <div><label for="competencia">Competência</label>
+        <input id="competencia" name="competencia" type="month" value="{{ rates_values.get('competencia', '') }}" required></div>
+      <div><label for="fator_r">Fator "r" (atividade 09)</label>
+        <select id="fator_r" name="fator_r">
+          <option value="">Não se aplica</option>
+          <option value="sim" {% if rates_values.get('fator_r') == 'sim' %}selected{% endif %}>Igual ou superior a 28%</option>
+          <option value="nao" {% if rates_values.get('fator_r') == 'nao' %}selected{% endif %}>Inferior a 28%</option>
+        </select></div>
+    </div>
+    <label><input type="checkbox" name="impedimento_sublimite" {% if 'impedimento_sublimite' in rates_values %}checked{% endif %}> Impedido de recolher IBS e ISS pelo Simples (sublimite)</label>
+    <table><thead><tr><th>Anexo</th><th>CBS %</th><th>IBS %</th><th>CBS % sem redistr. ISS</th><th>IBS % sem redistr. ISS</th></tr></thead><tbody>
+    {% for anexo in anexos %}
+      <tr><td>{{ anexo }}</td>
+        <td><input name="anexo_{{ anexo }}_p_cbs" inputmode="decimal" value="{{ rates_values.get('anexo_' ~ anexo ~ '_p_cbs', '') }}" aria-label="Anexo {{ anexo }} CBS"></td>
+        <td><input name="anexo_{{ anexo }}_p_ibs" inputmode="decimal" value="{{ rates_values.get('anexo_' ~ anexo ~ '_p_ibs', '') }}" aria-label="Anexo {{ anexo }} IBS"></td>
+        {% if anexo in with_iss %}
+        <td><input name="anexo_{{ anexo }}_sem_p_cbs" inputmode="decimal" value="{{ rates_values.get('anexo_' ~ anexo ~ '_sem_p_cbs', '') }}" aria-label="Anexo {{ anexo }} CBS sem redistribuição"></td>
+        <td><input name="anexo_{{ anexo }}_sem_p_ibs" inputmode="decimal" value="{{ rates_values.get('anexo_' ~ anexo ~ '_sem_p_ibs', '') }}" aria-label="Anexo {{ anexo }} IBS sem redistribuição"></td>
+        {% else %}<td class="muted">—</td><td class="muted">—</td>{% endif %}</tr>
+    {% endfor %}</tbody></table>
+    <p><button type="submit">Salvar alíquotas da competência</button></p>
+  </form>
+</div>
 {% endblock %}

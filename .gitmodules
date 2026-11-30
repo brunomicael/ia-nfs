@@ -1,3 +1,9 @@
 [submodule "government/calculadora-rtc-gerador-danfse"]
 	path = government/calculadora-rtc-gerador-danfse
 	url = https://github.com/receitafederal/calculadora-rtc-gerador-danfse
+[submodule "government/calculadora-rtc-simples-nacional"]
+	path = government/calculadora-rtc-simples-nacional
+	url = https://github.com/receitafederal/calculadora-rtc-simples-nacional
+[submodule "government/calculadora-rtc-regime-regular"]
+	path = government/calculadora-rtc-regime-regular
+	url = https://github.com/receitafederal/calculadora-rtc-regime-regular

@@ -56,3 +56,26 @@ def test_seed_contact_phone_goes_to_first_client(session: Session) -> None:
     assert client and client.razao_social == "Pinturas Silva Ltda"
     run(session, "pw", settings=SETTINGS, contact_phone="(31) 98888-7777")
     assert counts(session)[3] == 5
+
+
+def test_seed_fills_fictitious_preview_data_for_the_first_client(session: Session) -> None:
+    from datetime import date
+
+    from database.models import AuditLog, SnAliquotaEfetiva
+
+    run(session, "pw", settings=SETTINGS, today=date(2027, 1, 20))
+    client = session.scalar(select(Client).where(Client.razao_social == "Pinturas Silva Ltda"))
+    assert client is not None and client.opcao_ibs_cbs == "no_das"
+    profile = session.scalar(select(InvoiceProfile).where(InvoiceProfile.client_id == client.id))
+    assert profile and (profile.c_ativ_sn, profile.c_class_trib) == ("07", "000001")
+    [rates] = session.scalars(select(SnAliquotaEfetiva)).all()
+    assert rates.client_id == client.id and rates.competencia == date(2027, 1, 1)
+    assert rates.anexos["III"]["pCBSSN"] == "2.3874"
+    flag = session.scalars(select(AuditLog).where(AuditLog.acao == "seed_dados_ficticios")).one()
+    assert (flag.detalhes or {})["ficticio"] is True
+    run(session, "pw", settings=SETTINGS, today=date(2027, 1, 25))  # idempotent within the month
+    assert len(session.scalars(select(SnAliquotaEfetiva)).all()) == 1
+    assert (
+        len(session.scalars(select(AuditLog).where(AuditLog.acao == "seed_dados_ficticios")).all())
+        == 1
+    )

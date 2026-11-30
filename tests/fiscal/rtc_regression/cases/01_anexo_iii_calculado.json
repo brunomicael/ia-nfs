@@ -1,0 +1,99 @@
+{
+  "descricao": "Serviço com ISS (atividade 07, Anexo III), IBS e CBS no DAS: item calculado",
+  "versoes": {
+    "x-calc-app-version": "1.0.2",
+    "x-calc-db-version": "V0074"
+  },
+  "entrada": {
+    "id": "regressao",
+    "versao": "1.0.0",
+    "data": "2027-01-15",
+    "tpDoc": "91",
+    "opSimpNac": "3",
+    "regApTribSN": "1",
+    "aliquotasEfetivas": {
+      "impedimentoSublimite": false,
+      "anexoIII": {
+        "pCBSSN": "2.3874",
+        "pIBSSN": "0.0263",
+        "semRedistribuicaoISS": {
+          "pCBSSN": "2.3591",
+          "pIBSSN": "0.0260"
+        }
+      }
+    },
+    "itens": [
+      {
+        "numero": 1,
+        "cAtivSN": "07",
+        "cClassTrib": "000001",
+        "baseCalculo": "1500.00",
+        "valorImpostoSeletivo": "0.00",
+        "tribISSQN": "1",
+        "tpRetISSQN": "1"
+      }
+    ],
+    "regApIBSCBSSN": "1"
+  },
+  "status_http": 200,
+  "saida_esperada": {
+    "oper": {
+      "data": "2027-01-15",
+      "tpDoc": "91",
+      "opSimpNac": "3",
+      "regApIBSCBSSN": "1",
+      "regApTribSN": "1",
+      "regimeApuracao": "SN_PLENO"
+    },
+    "resolucaoAliquotas": {
+      "fatorR": null,
+      "indSublimite": false,
+      "itens": [
+        {
+          "numero": 1,
+          "cAtivSN": "07",
+          "anexoAplicado": "III",
+          "tipoAliquota": "COM_REDISTRIBUICAO",
+          "regraAliquota": "PADRAO",
+          "pIBSSN": "0.0263",
+          "pCBSSN": "2.3874",
+          "motivo": "RESOLVIDA",
+          "avisos": []
+        }
+      ],
+      "avisos": []
+    },
+    "objetos": [
+      {
+        "nObj": 1,
+        "estadoItem": "CALCULADO",
+        "tribCalc": {
+          "vRBSNitem": "1500.00",
+          "tpRBSN": 1,
+          "tpRBSNDescricao": "Receita bruta - interna",
+          "vBC": "1500.00",
+          "pIBSSN": "0.03",
+          "vIBSSN": "0.45",
+          "vIBSPendSusp": "0.00",
+          "pCBSSN": "2.39",
+          "vCBSSN": "35.85",
+          "vCBSPendSusp": "0.00",
+          "totalItem": "36.30",
+          "memoriaCalculo": {
+            "cbs": "Receita bruta do Simples Nacional de R$ 1.500,00 (Receita bruta - interna). A base de cálculo utilizada é de R$ 1.500,00, com alíquota efetiva de 2,39%. Valor devido de R$ 35,85 e pendente/suspenso de R$ 0,00.",
+            "ibs": "Receita bruta do Simples Nacional de R$ 1.500,00 (Receita bruta - interna). A base de cálculo utilizada é de R$ 1.500,00, com alíquota efetiva de 0,03%. Valor devido de R$ 0,45 e pendente/suspenso de R$ 0,00."
+          }
+        }
+      }
+    ],
+    "total": {
+      "vRBSNtot": "1500.00",
+      "vBC": "1500.00",
+      "vIBSSNtot": "0.45",
+      "vIBSSNtotPendSusp": "0.00",
+      "vCBSSNtot": "35.85",
+      "vCBSSNtotPendSusp": "0.00",
+      "totalTributos": "36.30"
+    }
+  }
+}

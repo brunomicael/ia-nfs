@@ -15,6 +15,11 @@
       {{ field("nbs", "NBS", values, errors) }}
       {{ field("aliquota_iss", "Alíquota de ISS (%)", values, errors, required=True) }}
     </div>
+    <h3>Prévia CBS/IBS <span class="muted">· opcional, só para a prévia informativa (não entra na DPS)</span></h3>
+    <div class="grid2">
+      {{ field("c_ativ_sn", "Atividade do Simples Nacional (cAtivSN, 2 dígitos)", values, errors) }}
+      {{ field("c_class_trib", "Classificação tributária IBS/CBS (cClassTrib, 6 dígitos)", values, errors) }}
+    </div>
     <label for="descricao_padrao">Descrição padrão</label>
     <textarea id="descricao_padrao" name="descricao_padrao" rows="3" required>{{ values.get("descricao_padrao", "") }}</textarea>
     {% if errors.get("descricao_padrao") %}<div class="error">{{ errors["descricao_padrao"] }}</div>{% endif %}

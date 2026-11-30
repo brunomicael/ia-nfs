@@ -99,6 +99,53 @@
 </div>
 {% endif %}
 
+{% if d.rtc %}
+{% set c = d.rtc.calculation %}
+<div class="card" id="previa-cbs-ibs">
+  <h2>Prévia CBS/IBS — informativa</h2>
+  <p class="muted"><strong>Prévia calculada pela Calculadora de Tributos da Receita Federal. Não altera a nota emitida.</strong></p>
+  {% if d.rtc.not_applicable %}
+  <p>Não aplicável: cliente fora do Simples Nacional.</p>
+  {% elif not c %}
+  <p>Prévia pendente para esta versão do rascunho.</p>
+  {% else %}
+  {% if d.rtc.outdated %}<p class="errors">Prévia desatualizada: calculada para a versão {{ c.draft_versao }} do rascunho. Recalcule para a versão atual.</p>{% endif %}
+  {% if c.status == "ok" and d.rtc.item %}
+    {% set item = d.rtc.item %}{% set t = item.get("tribCalc") or {} %}
+    <p>Situação do item: <strong>{{ {"CALCULADO": "calculado", "NAO_CALCULADO": "não calculado", "NAO_IMPLEMENTADO": "não implementado", "INCONSISTENCIA_ENTRADA": "inconsistência na entrada", "FALHA_TECNICA": "falha técnica"}.get(item.get("estadoItem"), item.get("estadoItem")) }}</strong>{% if item.get("motivoEstado") %} — {{ item["motivoEstado"].get("descricao") }}{% endif %}</p>
+    {% if t %}
+    <table><tbody>
+      <tr><th>Base de cálculo</th><td>R$ {{ t.get("vBC") }}</td></tr>
+      <tr><th>CBS</th><td>{{ t.get("pCBSSN") }}% · R$ {{ t.get("vCBSSN") }}{% if t.get("vCBSPendSusp") not in (None, "0.00") %} <span class="muted">(pendente/suspenso R$ {{ t.get("vCBSPendSusp") }})</span>{% endif %}</td></tr>
+      <tr><th>IBS</th><td>{{ t.get("pIBSSN") }}% · R$ {{ t.get("vIBSSN") }}{% if t.get("vIBSPendSusp") not in (None, "0.00") %} <span class="muted">(pendente/suspenso R$ {{ t.get("vIBSPendSusp") }})</span>{% endif %}</td></tr>
+      {% if t.get("tpRBSNDescricao") %}<tr><th>Receita bruta</th><td>{{ t.get("tpRBSNDescricao") }}</td></tr>{% endif %}
+      {% if t.get("totalItem") %}<tr><th>Total CBS + IBS</th><td>R$ {{ t.get("totalItem") }}</td></tr>{% endif %}
+    </tbody></table>
+    {% if t.get("memoriaCalculo") %}
+    <details><summary>Memória de cálculo</summary>
+      <p><strong>CBS:</strong> {{ t["memoriaCalculo"].get("cbs") }}</p>
+      <p><strong>IBS:</strong> {{ t["memoriaCalculo"].get("ibs") }}</p>
+    </details>
+    {% endif %}
+    {% endif %}
+  {% elif c.status == "ok" %}
+    <p>A calculadora não devolveu itens.</p>
+  {% else %}
+    <p class="errors"><strong>Prévia {{ "indisponível" if c.status == "indisponivel" else "com erro" }}</strong>{% if c.alertas %}<br>{{ c.alertas[0] }}{% endif %}</p>
+  {% endif %}
+  {% set extra = c.alertas[1:] if c.status != "ok" else c.alertas %}
+  {% if extra %}<div class="errors"><strong>Alertas</strong><br>{% for a in extra %}{{ a }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div>{% endif %}
+  <p class="muted">Calculadora {{ c.versao_app or "—" }} · base {{ c.versao_base or "—" }} · data de referência {{ c.data_referencia.strftime("%d/%m/%Y") if c.data_referencia else "—" }} · versão {{ c.draft_versao }} do rascunho</p>
+  {% endif %}
+  {% if d.can_request_rtc and not d.rtc.not_applicable %}
+  <form method="post" action="/panel/requests/{{ r.id }}/rtc-preview">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="secondary">Recalcular prévia</button>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
+
 {% if d.emission or r.status in ("approved_emission", "blocked_credentialing", "emission_error", "issued", "ready_to_send") %}
 <div class="card">
   <h2>Emissão da NFS-e <span class="muted">· Produção Restrita</span></h2>

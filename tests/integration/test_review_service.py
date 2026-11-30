@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from core.workflow.machine import InvalidTransitionError, transition
-from database.models import Approval, AuditLog, LlmCall, ServiceRequest
+from database.models import Approval, AuditLog, LlmCall, ServiceRequest, TaxCalculation
 from modules.documents.storage import FileDocumentStorage, save_document
 from modules.review import service
 from modules.review.service import (
@@ -386,3 +386,69 @@ def test_retry_danfse_refuses_other_states_and_audits(w: World) -> None:
         select(AuditLog).where(AuditLog.acao == "danfse_retry_requested")
     ).all()
     assert entry.resultado == "refused" and entry.actor == str(w.gestor.id)
+
+
+# ---- CBS/IBS preview in the detail (step 6b) ----
+
+
+def _calc(w: World, r: ServiceRequest, versao: int, status: str = "ok", minute: int = 0) -> None:
+    item = {"nObj": 1, "estadoItem": "CALCULADO", "tribCalc": {"vCBSSN": "35.85"}}
+    w.session.add(
+        TaxCalculation(
+            tenant_id=r.tenant_id, request_id=r.id, draft_versao=versao, status=status,
+            response_payload={"objetos": [item], "total": {"vCBSSNtot": "35.85"}},
+            alertas=[], created_at=datetime(2026, 11, 24, 12, minute, tzinfo=UTC),
+        )
+    )  # fmt: skip
+    w.session.flush()
+
+
+def test_rtc_preview_of_the_current_version(w: World) -> None:
+    r = w.request("awaiting_review")
+    w.draft(r, dps="<DPS/>")
+    assert service.get_detail(w.session, w.gestor, r.id).rtc is not None
+    assert service.get_detail(w.session, w.gestor, r.id).rtc.calculation is None  # type: ignore[union-attr]
+    _calc(w, r, 1)
+    rtc = service.get_detail(w.session, w.gestor, r.id).rtc
+    assert rtc is not None and rtc.calculation is not None and not rtc.outdated
+    assert rtc.item is not None and rtc.item["tribCalc"]["vCBSSN"] == "35.85"
+    assert rtc.total == {"vCBSSNtot": "35.85"} and not rtc.not_applicable
+
+
+def test_rtc_preview_of_an_older_version_is_outdated(w: World) -> None:
+    r = w.request("awaiting_review")
+    w.draft(r, dps="<DPS/>")
+    _calc(w, r, 1)
+    newer = w.draft(r, dps="<DPS/>")
+    newer.versao = 2
+    w.session.flush()
+    rtc = service.get_detail(w.session, w.gestor, r.id).rtc
+    assert rtc is not None and rtc.outdated and rtc.calculation is not None
+
+
+def test_rtc_preview_not_applicable_and_without_dps(w: World) -> None:
+    r = w.request("awaiting_review")
+    assert service.get_detail(w.session, w.gestor, r.id).rtc is None  # no draft
+    w.draft(r, dps="<DPS/>")
+    w.client.regime_tributario = "lucro_presumido"
+    w.session.flush()
+    rtc = service.get_detail(w.session, w.gestor, r.id).rtc
+    assert rtc is not None and rtc.not_applicable
+
+
+def test_valid_draft_versao_and_manual_request(w: World) -> None:
+    r = w.request("awaiting_review")
+    assert service.valid_draft_versao(w.session, r) is None
+    w.draft(r, dps="<DPS/>", errors=["erro"])
+    assert service.valid_draft_versao(w.session, r) is None
+    assert service.get_detail(w.session, w.gestor, r.id).can_request_rtc is False
+    with pytest.raises(service.PreviewNotAllowedError):
+        service.request_rtc_preview(w.session, w.operador, r.id)
+    refused = w.session.scalars(
+        select(AuditLog).where(AuditLog.acao == "rtc_preview_requested")
+    ).one()
+    assert refused.resultado == "refused"
+    ok = w.request("awaiting_review", minutes=1)
+    w.draft(ok, dps="<DPS/>")
+    assert service.request_rtc_preview(w.session, w.operador, ok.id) == 1
+    assert service.get_detail(w.session, w.gestor, ok.id).can_request_rtc is True

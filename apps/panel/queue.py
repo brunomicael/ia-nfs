@@ -38,6 +38,8 @@ NOTICES = {
     "danfse_noqueue": (
         "A fila está indisponível; a geração do DANFSe não foi enfileirada. Tente de novo."
     ),
+    "rtc": "Recálculo da prévia CBS/IBS enviado para processamento.",
+    "rtc_noqueue": "A fila está indisponível; a prévia CBS/IBS não foi enfileirada. Tente de novo.",
     "rejected": "Solicitação rejeitada.",
     "cancelled": "Solicitação cancelada.",
 }
@@ -139,6 +141,19 @@ def retry_emission(
     return RedirectResponse(f"/panel/requests/{request_id}?done={done}", status_code=303)
 
 
+@router.post("/requests/{request_id}/rtc-preview")
+def rtc_preview(
+    request: Request, request_id: uuid.UUID, db: Db, user: AnyUser, queue: Queue
+) -> Response:
+    try:
+        versao = service.request_rtc_preview(db, user, request_id)
+    except service.PreviewNotAllowedError as exc:
+        return _detail_page(request, db, user, request_id, status_code=409, error=str(exc))
+    queued = service.start_rtc_preview(db, queue, request_id, versao)
+    done = "rtc" if queued else "rtc_noqueue"
+    return RedirectResponse(f"/panel/requests/{request_id}?done={done}", status_code=303)
+
+
 @router.post("/requests/{request_id}/retry-danfse")
 def retry_danfse(
     request: Request, request_id: uuid.UUID, db: Db, user: Gestor, queue: Queue
@@ -192,6 +207,7 @@ async def edit(
     db: Db,
     user: AnyUser,
     settings: Annotated[Settings, Depends(get_settings)],
+    queue: Queue,
 ) -> Response:
     form = await request.form()
     values = {k: str(v) for k, v in form.items() if k != "csrf_token"}
@@ -217,7 +233,9 @@ async def edit(
     try:
         if not changes:
             raise DraftEditError("Nenhuma alteração para salvar")
-        edit_draft(db, user, request_id, dict(changes), xsd_version=settings.nfse_xsd_version)
+        result = edit_draft(
+            db, user, request_id, dict(changes), xsd_version=settings.nfse_xsd_version
+        )
     except DraftEditError as exc:
         return _detail_page(
             request, db, user, request_id, status_code=422, error=str(exc), form=values
@@ -226,4 +244,6 @@ async def edit(
         return _detail_page(
             request, db, user, request_id, status_code=409, error=str(exc), form=values
         )
+    if result.valid and result.draft.dps_xml:  # commits the edit, then queues the preview
+        service.start_rtc_preview(db, queue, request_id, result.draft.versao)
     return RedirectResponse(f"/panel/requests/{request_id}?done=draft", status_code=303)

@@ -1,0 +1,67 @@
+{
+  "descricao": "IBS e CBS pelo regime regular (regApIBSCBSSN 3): somente receita",
+  "versoes": {
+    "x-calc-app-version": "1.0.2",
+    "x-calc-db-version": "V0074"
+  },
+  "entrada": {
+    "id": "regressao",
+    "versao": "1.0.0",
+    "data": "2027-01-15",
+    "tpDoc": "91",
+    "opSimpNac": "3",
+    "regApTribSN": "1",
+    "aliquotasEfetivas": {
+      "impedimentoSublimite": false,
+      "anexoIII": {
+        "pCBSSN": "2.3874",
+        "pIBSSN": "0.0263",
+        "semRedistribuicaoISS": {
+          "pCBSSN": "2.3591",
+          "pIBSSN": "0.0260"
+        }
+      }
+    },
+    "itens": [
+      {
+        "numero": 1,
+        "cAtivSN": "07",
+        "cClassTrib": "000001",
+        "baseCalculo": "1500.00",
+        "valorImpostoSeletivo": "0.00",
+        "tribISSQN": "1",
+        "tpRetISSQN": "1"
+      }
+    ],
+    "regApIBSCBSSN": "3"
+  },
+  "status_http": 200,
+  "saida_esperada": {
+    "oper": {
+      "data": "2027-01-15",
+      "tpDoc": "91",
+      "opSimpNac": "3",
+      "regApIBSCBSSN": "3",
+      "regApTribSN": "1",
+      "regimeApuracao": "SOMENTE_RECEITA"
+    },
+    "objetos": [
+      {
+        "nObj": 1,
+        "estadoItem": "NAO_CALCULADO",
+        "motivoEstado": {
+          "codigo": "REGIME_SOMENTE_RECEITA",
+          "descricao": "O optante apura o IBS e a CBS pelo regime regular, fora do Simples Nacional; o item leva ao Simples apenas a receita bruta."
+        },
+        "tribCalc": {
+          "vRBSNitem": "1500.00",
+          "tpRBSN": 1,
+          "tpRBSNDescricao": "Receita bruta - interna"
+        }
+      }
+    ],
+    "total": {
+      "vRBSNtot": "1500.00"
+    }
+  }
+}

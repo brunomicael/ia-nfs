@@ -39,6 +39,7 @@ from database.models import (
     NfseDraft,
     NfseEmission,
     ServiceRequest,
+    TaxCalculation,
     User,
 )
 from modules.whatsapp.queue import EnqueueError, JobQueue
@@ -188,6 +189,43 @@ class DanfseStatus:
     document: Document | None = None
 
 
+@dataclass(frozen=True)
+class RtcPreview:
+    """The CBS/IBS preview shown to the manager (informational only)."""
+
+    calculation: TaxCalculation | None
+    outdated: bool  # belongs to an older draft version
+    not_applicable: bool  # client outside the Simples Nacional
+    item: dict[str, Any] | None = None  # first (only) item of an NFS-e operation
+    total: dict[str, Any] | None = None
+
+
+def rtc_preview(
+    session: Session, request: ServiceRequest, draft: NfseDraft | None, client: Client | None
+) -> RtcPreview | None:
+    """Latest preview of the current draft version, else the latest one marked as outdated."""
+    if draft is None or not draft.dps_xml:
+        return None
+    rows = list(
+        session.scalars(
+            select(TaxCalculation)
+            .where(TaxCalculation.request_id == request.id,
+                   TaxCalculation.tenant_id == request.tenant_id)
+            .order_by(TaxCalculation.created_at.desc(), TaxCalculation.id.desc())
+        )
+    )  # fmt: skip
+    current = [r for r in rows if r.draft_versao == draft.versao]
+    chosen = current[0] if current else (rows[0] if rows else None)
+    not_applicable = client is not None and client.regime_tributario not in ("simples_nacional",
+                                                                              "mei")  # fmt: skip
+    item = total = None
+    if chosen is not None and chosen.status == "ok":
+        objetos = (chosen.response_payload or {}).get("objetos") or []
+        item = objetos[0] if objetos else None
+        total = (chosen.response_payload or {}).get("total")
+    return RtcPreview(chosen, bool(chosen) and not current, not_applicable, item, total)
+
+
 @dataclass
 class RequestDetail:
     request: ServiceRequest
@@ -210,6 +248,8 @@ class RequestDetail:
     can_retry_emission: bool = False
     danfse: DanfseStatus | None = None
     can_retry_danfse: bool = False
+    rtc: RtcPreview | None = None
+    can_request_rtc: bool = False
 
 
 # Outcome events of a DANFSe attempt (at most one per job transaction, so ordering ties within
@@ -341,6 +381,15 @@ def _describe(entry: AuditLog) -> tuple[str, bool]:
             return f"Gerador de DANFSe indisponível: {d.get('motivo')}; nova tentativa", False
         case "danfse_enqueue_failed":
             return "Fila indisponível: a geração do DANFSe não foi enfileirada", False
+        case "rtc_preview_recorded":
+            labels = {"ok": "calculada", "erro": "com erro", "indisponivel": "indisponível"}
+            status = labels.get(str(d.get("status")), str(d.get("status")))
+            note = f": {d.get('motivo')}" if d.get("motivo") else ""
+            return f"Prévia CBS/IBS {status} (versão {d.get('draft_versao')}){note}", ok
+        case "rtc_preview_requested":
+            return "Recálculo da prévia CBS/IBS pedido", entry.resultado != "refused"
+        case "rtc_preview_enqueue_failed":
+            return "Fila indisponível: a prévia CBS/IBS não foi enfileirada", False
         case "danfse_retry_requested":
             return "Nova geração do DANFSe pedida", entry.resultado != "refused"
         case _:
@@ -446,6 +495,8 @@ def get_detail(session: Session, user: User, request_id: uuid.UUID) -> RequestDe
         can_retry_emission=request.status in (APPROVED_EMISSION, BLOCKED_CREDENTIALING),
         danfse=danfse_status(session, request, documents),
         can_retry_danfse=request.status == ISSUED,
+        rtc=rtc_preview(session, request, draft, client),
+        can_request_rtc=bool(draft and draft.dps_xml and not draft.validation_errors),
     )
 
 
@@ -553,6 +604,54 @@ def start_danfse(session: Session, queue: JobQueue, request_id: uuid.UUID) -> bo
         record(session, tenant_id=tenant_id, actor="system", acao="danfse_enqueue_failed",
                entidade="service_requests", entidade_id=request_id,
                detalhes={}, resultado="error")  # fmt: skip
+        session.commit()
+        return False
+    return True
+
+
+# ---- CBS/IBS preview (informational; never changes the DPS or the status) ------------------
+
+
+class PreviewNotAllowedError(Exception):
+    pass
+
+
+def valid_draft_versao(session: Session, request: ServiceRequest) -> int | None:
+    """Version of the current draft when its DPS is valid (the only thing that gets a preview)."""
+    draft = latest_draft(session, request)
+    if draft is None or not draft.dps_xml or draft.validation_errors:
+        return None
+    return draft.versao
+
+
+def request_rtc_preview(session: Session, user: User, request_id: uuid.UUID) -> int:
+    """Manual recalculation of the current draft's preview (gestor or operador). Audited."""
+    request = get_request(session, user, request_id)
+    versao = valid_draft_versao(session, request)
+    record(session, tenant_id=request.tenant_id, actor=str(user.id),
+           acao="rtc_preview_requested", entidade="service_requests", entidade_id=request.id,
+           detalhes={"draft_versao": versao},
+           resultado="ok" if versao is not None else "refused")  # fmt: skip
+    if versao is None:
+        raise PreviewNotAllowedError("A prévia CBS/IBS exige um rascunho com DPS válida")
+    return versao
+
+
+def start_rtc_preview(
+    session: Session, queue: JobQueue, request_id: uuid.UUID, draft_versao: int
+) -> bool:
+    """Commit, then queue the preview. A broken queue is audited and never fails the caller."""
+    request = session.get(ServiceRequest, request_id)
+    if request is None:
+        return False
+    tenant_id = request.tenant_id
+    session.commit()
+    try:
+        queue.enqueue_rtc_preview(request_id, draft_versao)
+    except EnqueueError:
+        record(session, tenant_id=tenant_id, actor="system", acao="rtc_preview_enqueue_failed",
+               entidade="service_requests", entidade_id=request_id,
+               detalhes={"draft_versao": draft_versao}, resultado="error")  # fmt: skip
         session.commit()
         return False
     return True

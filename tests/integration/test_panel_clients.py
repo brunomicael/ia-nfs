@@ -116,6 +116,10 @@ def test_profile_flow_and_validation(gestor: TestClient) -> None:
         gestor, f"/panel/clients/{cid}/profiles", {**data, "cod_servico_nacional": ""}, form
     )
     assert missing.status_code == 422 and "Campo obrigatório" in missing.text
+    codes = {**data, "nome": "Pintura 2", "c_ativ_sn": "01", "c_class_trib": "000001"}
+    assert post(gestor, f"/panel/clients/{cid}/profiles", codes, form).status_code == 303
+    bad = post(gestor, f"/panel/clients/{cid}/profiles", {**codes, "c_class_trib": "12"}, form)
+    assert bad.status_code == 422 and "6 dígitos da classificação tributária" in bad.text
 
 
 def test_operador_cannot_use_client_screens(app_client: TestClient, gestor: TestClient) -> None:

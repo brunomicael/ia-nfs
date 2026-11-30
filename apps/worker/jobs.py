@@ -27,6 +27,11 @@ from modules.nfse.emission import emit_nfse as emission
 from modules.nfse.http_client import HttpNfseClient
 from modules.requests.analysis import analyze_request as analysis
 from modules.requests.intake import process_inbound_message as intake
+from modules.review import service as review
+from modules.rtc.calculator import RtcCalculator
+from modules.rtc.http_client import SimplesNacionalRtcClient
+from modules.rtc.preview import PreviewContext
+from modules.rtc.preview import compute_preview as rtc_preview
 from modules.whatsapp.queue import EnqueueError, JobQueue, RqJobQueue
 
 # Replaceable in tests (the worker runs in-process with SimpleWorker).
@@ -62,6 +67,16 @@ def _http_danfse_client(settings: Settings) -> DanfseClient | None:
 
 # Replaceable in tests: ``(settings) -> DanfseClient | None`` (None = not configured).
 DANFSE_CLIENT_FACTORY: Callable[[Settings], DanfseClient | None] = _http_danfse_client
+
+
+def _http_rtc_calculator(settings: Settings) -> RtcCalculator | None:
+    if not settings.rtc_simples_url:
+        return None
+    return SimplesNacionalRtcClient(settings.rtc_simples_url, settings.rtc_timeout_seconds)
+
+
+# Replaceable in tests: ``(settings) -> RtcCalculator | None`` (None = not configured).
+RTC_CALCULATOR_FACTORY: Callable[[Settings], RtcCalculator | None] = _http_rtc_calculator
 
 
 @lru_cache
@@ -108,6 +123,10 @@ def analyze_request(request_id: str) -> str:
             settings=settings,
         )
         session.commit()
+        request = session.get(ServiceRequest, uuid.UUID(request_id))
+        versao = review.valid_draft_versao(session, request) if request is not None else None
+        if versao is not None:  # a valid DPS exists: queue the informational CBS/IBS preview
+            review.start_rtc_preview(session, get_queue(settings), uuid.UUID(request_id), versao)
         return outcome
 
 
@@ -160,4 +179,15 @@ def generate_danfse(request_id: str) -> str:
         session.commit()
     if outcome == "unavailable":
         raise DanfseRetryError("Gerador de DANFSe indisponível; nova tentativa agendada")
+    return outcome
+
+
+def compute_rtc_preview(request_id: str, draft_versao: int) -> str:
+    """Informational CBS/IBS preview of one draft version. Never changes the DPS or the status."""
+    settings = get_settings()
+    factory = _factory(settings.database_url.get_secret_value())
+    context = PreviewContext(calculator=RTC_CALCULATOR_FACTORY(settings))
+    with factory() as session:
+        outcome = rtc_preview(session, uuid.UUID(request_id), int(draft_versao), context)
+        session.commit()
     return outcome

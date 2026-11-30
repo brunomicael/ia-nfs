@@ -2,6 +2,7 @@
 
 import ast
 import json
+from datetime import date
 from pathlib import Path
 
 import httpx
@@ -13,11 +14,20 @@ from sqlalchemy.orm import Session
 
 from apps.api.routers.whatsapp import get_dedup, get_job_queue
 from core.config import get_settings
-from database.models import Client, ClientContact, Message, ServiceRequest, Tenant
+from database.models import (
+    Client,
+    ClientContact,
+    Message,
+    ServiceRequest,
+    SnAliquotaEfetiva,
+    Tenant,
+)
 from modules.danfse.generation import DanfseContext, generate_danfse
 from modules.danfse.http_client import HttpDanfseClient
 from modules.documents.storage import FileDocumentStorage, save_document
 from modules.requests.intake import process_inbound_message
+from modules.rtc.http_client import CALC_PATH, SimplesNacionalRtcClient
+from modules.rtc.preview import PreviewContext, compute_preview
 from modules.whatsapp.dedup import InMemoryDedupCache
 from modules.whatsapp.queue import FakeJobQueue
 from modules.whatsapp.signature import compute_signature
@@ -139,3 +149,24 @@ def test_danfse_code_has_no_path_to_whatsapp() -> None:
         source = path.read_text()
         assert "graph.facebook.com" not in source, path
         assert "modules.whatsapp" not in source and "modules.delivery" not in source, path
+
+
+def test_cbs_ibs_preview_only_talks_to_the_calculator(session: Session) -> None:
+    """Step 6b: the preview calls only the calculator and sends nothing to the client."""
+    dps = (ROOT / "tests/fixtures/nfse/dps_valid.xml").read_text().strip()
+    w = World(session)
+    w.profile.c_ativ_sn, w.profile.c_class_trib = "07", "000001"
+    session.add(SnAliquotaEfetiva(tenant_id=w.tenant.id, client_id=w.client.id,
+                                  competencia=date(2026, 11, 1),
+                                  anexos={"III": {"pCBSSN": "2", "pIBSSN": "0.1"}}))  # fmt: skip
+    request = w.request("awaiting_review")
+    w.draft(request, dps=dps)
+    with respx.mock(assert_all_called=True) as router:  # any other host would raise
+        headers = {"x-calc-app-version": "1.0.2", "x-calc-db-version": "V0074"}
+        router.post("http://rtc-simples:8082" + CALC_PATH).respond(
+            200, json={"objetos": []}, headers=headers
+        )
+        ctx = PreviewContext(SimplesNacionalRtcClient("http://rtc-simples:8082"))
+        assert compute_preview(session, request.id, 1, ctx) == "ok"
+        assert router.calls.call_count == 1
+    assert not session.scalars(select(Message).where(Message.direcao == "out")).all()

@@ -1,0 +1,85 @@
+{
+  "descricao": "Atividade 01 (revenda de mercadorias) só admitida em NF-e/NFC-e: item não calculado",
+  "versoes": {
+    "x-calc-app-version": "1.0.2",
+    "x-calc-db-version": "V0074"
+  },
+  "entrada": {
+    "id": "regressao",
+    "versao": "1.0.0",
+    "data": "2027-01-15",
+    "tpDoc": "91",
+    "opSimpNac": "3",
+    "regApTribSN": "1",
+    "aliquotasEfetivas": {
+      "impedimentoSublimite": false,
+      "anexoIII": {
+        "pCBSSN": "2.3874",
+        "pIBSSN": "0.0263",
+        "semRedistribuicaoISS": {
+          "pCBSSN": "2.3591",
+          "pIBSSN": "0.0260"
+        }
+      }
+    },
+    "itens": [
+      {
+        "numero": 1,
+        "cAtivSN": "01",
+        "cClassTrib": "000001",
+        "baseCalculo": "1500.00",
+        "valorImpostoSeletivo": "0.00",
+        "tribISSQN": "1",
+        "tpRetISSQN": "1"
+      }
+    ],
+    "regApIBSCBSSN": "1"
+  },
+  "status_http": 200,
+  "saida_esperada": {
+    "oper": {
+      "data": "2027-01-15",
+      "tpDoc": "91",
+      "opSimpNac": "3",
+      "regApIBSCBSSN": "1",
+      "regApTribSN": "1",
+      "regimeApuracao": "SN_PLENO"
+    },
+    "resolucaoAliquotas": {
+      "fatorR": null,
+      "indSublimite": false,
+      "itens": [
+        {
+          "numero": 1,
+          "cAtivSN": "01",
+          "anexoAplicado": null,
+          "tipoAliquota": null,
+          "regraAliquota": "DOCUMENTO",
+          "pIBSSN": null,
+          "pCBSSN": null,
+          "motivo": "ATIVIDADE_INADMISSIVEL_NO_DOCUMENTO",
+          "avisos": []
+        }
+      ],
+      "avisos": []
+    },
+    "objetos": [
+      {
+        "nObj": 1,
+        "estadoItem": "NAO_CALCULADO",
+        "motivoEstado": {
+          "codigo": "CATIVSN_INADMISSIVEL_NO_DOCUMENTO",
+          "descricao": "A atividade '01' não é admitida no tipo de documento NFS-e (tpDoc 91); o IBS e a CBS do item não são calculados."
+        },
+        "tribCalc": {
+          "vRBSNitem": "1500.00",
+          "tpRBSN": 1,
+          "tpRBSNDescricao": "Receita bruta - interna"
+        }
+      }
+    ],
+    "total": {
+      "vRBSNtot": "1500.00"
+    }
+  }
+}

@@ -111,6 +111,32 @@ class InvoiceProfile(StandardColumns, Base):
     retencao_iss: Mapped[bool] = mapped_column(Boolean, default=False)
     tomador_padrao: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     ativo: Mapped[bool] = mapped_column(Boolean, default=True)
+    # CBS/IBS preview only (Calculadora RTC – Simples Nacional); never used in the DPS.
+    c_ativ_sn: Mapped[str | None] = mapped_column(String(2))
+    c_class_trib: Mapped[str | None] = mapped_column(String(6))
+
+
+class SnAliquotaEfetiva(StandardColumns, Base):
+    """Simples Nacional effective CBS/IBS rates of a client for one month, typed by the manager.
+
+    ``anexos`` mirrors the calculator contract: ``{"III": {"pCBSSN": "2.3874", "pIBSSN": "0.0263",
+    "semRedistribuicaoISS": {...}}}`` with decimal strings (the calculator uses every digit).
+    """
+
+    __tablename__ = "sn_aliquotas_efetivas"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "client_id", "competencia", name="uq_sn_aliquotas_client_competencia"
+        ),
+        CheckConstraint(
+            "EXTRACT(DAY FROM competencia) = 1", name="ck_sn_aliquotas_competencia_mes"
+        ),
+    )
+    client_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("clients.id"), index=True)
+    competencia: Mapped[date] = mapped_column(Date)
+    fator_r: Mapped[bool | None] = mapped_column(Boolean)
+    impedimento_sublimite: Mapped[bool] = mapped_column(Boolean, default=False)
+    anexos: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
 
 
 class ClientCredential(StandardColumns, Base):

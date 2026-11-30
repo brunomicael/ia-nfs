@@ -6,16 +6,24 @@ with contacts and invoice profiles. Without OFFICE_* variables a demo office is 
 Usage: uv run python -m scripts.seed          (APP_ENV must be 'dev')
 Passwords come from SEED_PASSWORD; if unset a random one is generated and printed once.
 SEED_CONTACT_PHONE gives the first client the tester's real WhatsApp number.
+
+CBS/IBS preview (step 6b): the first client's profile gets FICTITIOUS cAtivSN/cClassTrib codes
+(valid in the pinned calculator catalog) and FICTITIOUS Simples effective rates for the current
+month. They exist only to demonstrate the preview and are flagged by a ``seed_dados_ficticios``
+audit entry; real client data is pending (CLAUDE.md section 18, item 6).
 """
 
 import os
 import secrets
 import sys
+from datetime import date, datetime
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from core.audit import record
 from core.config import Settings, get_settings
 from core.security.passwords import hash_password
 from database.models import Client, ClientContact, InvoiceProfile, User
@@ -24,6 +32,8 @@ from modules.clients import service
 from modules.clients.phone import normalize_phone
 from modules.clients.schemas import ClientIn, ContactIn, ProfileIn
 from modules.clients.validation import make_valid_cnpj
+from modules.sn_rates.schemas import SnRatesIn
+from modules.sn_rates.service import find_rates, upsert_rates
 from scripts.bootstrap_office import bootstrap_office
 
 DEMO_CNPJ = make_valid_cnpj("000000000001")
@@ -51,6 +61,39 @@ CLIENTS = [
 ]  # fmt: skip
 
 
+# FICTITIOUS preview data (first client only): activity 07 = Anexo III services with ISS,
+# cClassTrib 000001 = full taxation; rates are illustrative, not from any real PGDAS-D.
+DEMO_C_ATIV_SN = "07"
+DEMO_C_CLASS_TRIB = "000001"
+DEMO_RATES_III = {"p_cbs": "2.3874", "p_ibs": "0.0263",
+                  "sem_redistribuicao_iss": {"p_cbs": "2.3591", "p_ibs": "0.0260"}}  # fmt: skip
+
+
+def current_month(today: date | None = None) -> date:
+    return (today or datetime.now(ZoneInfo("America/Sao_Paulo")).date()).replace(day=1)
+
+
+def _demo_preview_data(session: Session, gestor: User, client: Client, today: date | None) -> None:
+    profile = session.scalar(
+        select(InvoiceProfile).where(InvoiceProfile.client_id == client.id).limit(1)
+    )
+    changed = False
+    if profile is not None and not (profile.c_ativ_sn and profile.c_class_trib):
+        profile.c_ativ_sn, profile.c_class_trib = DEMO_C_ATIV_SN, DEMO_C_CLASS_TRIB
+        changed = True
+    month = current_month(today)
+    if find_rates(session, client.tenant_id, client.id, month) is None:
+        rates = SnRatesIn(competencia=month, anexos={"III": DEMO_RATES_III})
+        upsert_rates(session, gestor, client.id, rates)
+        changed = True
+    if changed:
+        details = {"ficticio": True, "competencia": month.strftime("%Y-%m"),
+                   "c_ativ_sn": DEMO_C_ATIV_SN, "c_class_trib": DEMO_C_CLASS_TRIB}  # fmt: skip
+        record(session, tenant_id=client.tenant_id, actor="system", acao="seed_dados_ficticios",
+               entidade="clients", entidade_id=client.id, detalhes=details)  # fmt: skip
+        session.flush()
+
+
 def with_demo_defaults(settings: Settings) -> Settings:
     """Fill missing OFFICE_* values with the demo office (dev only)."""
     return settings.model_copy(
@@ -64,7 +107,12 @@ def with_demo_defaults(settings: Settings) -> Settings:
 
 
 def run(
-    session: Session, password: str, *, settings: Settings, contact_phone: str | None = None
+    session: Session,
+    password: str,
+    *,
+    settings: Settings,
+    contact_phone: str | None = None,
+    today: date | None = None,
 ) -> dict[str, int]:
     result = bootstrap_office(session, with_demo_defaults(settings), password)
     tenant, gestor = result.office, result.gestor
@@ -104,6 +152,8 @@ def run(
                     ProfileIn(nome=nome, palavras_chave=keywords, cod_servico_nacional=cod,
                               descricao_padrao=desc, aliquota_iss=Decimal(iss)),
                 )  # fmt: skip
+        if i == 1:
+            _demo_preview_data(session, gestor, client, today)
     session.flush()
     return {
         "users": len(session.scalars(select(User)).all()),

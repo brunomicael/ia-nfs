@@ -18,6 +18,8 @@ from modules.clients.schemas import (
     ProfileIn,
     ProfileOut,
 )
+from modules.sn_rates import service as sn_rates
+from modules.sn_rates.schemas import SnRatesIn, SnRatesOut
 
 Gestor = Annotated[User, Depends(require_gestor)]
 Db = Annotated[Session, Depends(get_session)]
@@ -94,3 +96,27 @@ def update_profile(
 @router.delete("/clients/{client_id}/invoice-profiles/{profile_id}", response_model=ProfileOut)
 def deactivate_profile(client_id: uuid.UUID, profile_id: uuid.UUID, db: Db, user: Gestor) -> Any:
     return service.deactivate_profile(db, user, client_id, profile_id)
+
+
+# ---- Simples Nacional effective rates (CBS/IBS preview input) ----------------------------
+
+
+@router.get("/clients/{client_id}/sn-rates", response_model=list[SnRatesOut])
+def list_sn_rates(client_id: uuid.UUID, db: Db, user: Gestor) -> Any:
+    return sn_rates.list_rates(db, user, client_id)
+
+
+@router.put("/clients/{client_id}/sn-rates", response_model=SnRatesOut)
+def put_sn_rates(
+    client_id: uuid.UUID, data: SnRatesIn, db: Db, user: Gestor, response: Response
+) -> Any:
+    """Create or replace the rates of ``data.competencia`` (201 when created, 200 when replaced)."""
+    row, created = sn_rates.upsert_rates(db, user, client_id, data)
+    response.status_code = 201 if created else 200
+    return row
+
+
+@router.delete("/clients/{client_id}/sn-rates/{rates_id}", status_code=204)
+def delete_sn_rates(client_id: uuid.UUID, rates_id: uuid.UUID, db: Db, user: Gestor) -> Response:
+    sn_rates.delete_rates(db, user, client_id, rates_id)
+    return Response(status_code=204)

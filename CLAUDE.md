@@ -58,7 +58,7 @@ Estas regras valem para todo o código. Se uma tarefa parecer exigir quebrá-las
 | F8 | Geração do DANFSe (PDF) via gerador oficial | ✅ etapa 8 (gerador oficial tag 1.0.0; testado com NFS-e escrita à mão, falta uma NFS-e real de Produção Restrita) |
 | F9 | Envio ao cliente pelo WhatsApp **somente** por ação do gestor | — etapa 9 |
 | F10 | Auditoria e histórico por solicitação | 🟡 parcial (cadastros, login, recebimento, IA, toda transição de estado e aprovações auditados, com linha do tempo no detalhe; emissão e DANFSe nas etapas 7 e 8; envio na 9) |
-| F11 | Prévia informativa de CBS/IBS via Calculadora RTC – Simples Nacional (código aberto da Receita) | — etapa 6b |
+| F11 | Prévia informativa de CBS/IBS via Calculadora RTC – Simples Nacional (código aberto da Receita) | ✅ etapa 6b (calculadora 1.0.2; alíquotas efetivas cadastradas pelo gestor; dados reais dos clientes pendentes — ponto 6 da seção 18) |
 
 ### Fora do escopo (não implementar)
 - Declaração de faturamento automática (e-CAC / PGDAS-D).
@@ -136,7 +136,7 @@ Meta Cloud API ──► POST /webhooks/whatsapp ──► valida assinatura, de
                         send_to_client() → WhatsApp → status = sent
 ```
 
-Containers do `docker-compose.yml`: `api`, `worker`, `postgres`, `redis`, `danfse` (**existem hoje**; `danfse` só na rede interna); `rtc-simples` (etapa 6b) ainda não existe.
+Containers do `docker-compose.yml`: `api`, `worker`, `postgres`, `redis`, `danfse`, `rtc-simples` (**todos existem**; `danfse` e `rtc-simples` só na rede interna).
 
 Estado do pipeline do worker: os passos 1 a 4 estão implementados (identificação do cliente, contexto, LLM com saída estruturada e regras de negócio); o 5 (montar DPS e validar XSD) está implementado na etapa 6, o 5b é a etapa 6b, o 6 (`awaiting_review`) acontece já na análise, com o rascunho e a DPS prontos, e o 7 é opcional.
 
@@ -151,7 +151,8 @@ ia-nfs/
 ├── CLAUDE.md                ✅
 ├── README.md                ✅ setup, bootstrap, seed, webhook
 ├── Dockerfile               ✅
-├── docker-compose.yml       ✅ api, worker, postgres, redis
+├── docker-compose.yml       ✅ api, worker, postgres, redis, danfse, rtc-simples
+├── docker/rtc-simples/      ✅ Dockerfile da Calculadora RTC (nosso; código oficial intocado)
 ├── pyproject.toml / uv.lock ✅
 ├── alembic.ini              ✅
 ├── .env.example             ✅
@@ -176,16 +177,17 @@ ia-nfs/
 │   ├── review/              ✅ service (fila, detalhe, linha do tempo, aprovar/rejeitar/cancelar, snapshot de aprovação)
 │   ├── nfse/                ✅ etapa 6: dps_input, checks, fiscal_mapping, dps_builder, numbering, xsd_validator, messages, drafts; etapa 7: certificates, signer, client/http_client (mTLS), response_handler, emission
 │   ├── danfse/              ✅ etapa 8: client (DanfseClient/Fake), http_client, generation (issued → ready_to_send)
-│   ├── rtc/                 ⏳ etapa 6b
+│   ├── rtc/                 ✅ etapa 6b: calculator (RtcCalculator/Null/RegimeRegular/Fake), http_client (SimplesNacionalRtcClient), input_builder (puro), preview
+│   ├── sn_rates/            ✅ etapa 6b: alíquotas efetivas do Simples por cliente e competência (schemas, service)
 │   ├── delivery/            ⏳ etapa 9: send_to_client() — único ponto de envio ao cliente
 │   └── documents/           ✅ etapa 7: DocumentStorage (arquivos + SHA-256), save_document
 ├── database/
 │   ├── base.py, session.py  ✅
-│   ├── models/tables.py     ✅ 17 tabelas
-│   └── migrations/versions/ ✅ 0001–0004
+│   ├── models/tables.py     ✅ 19 tabelas
+│   └── migrations/versions/ ✅ 0001–0006
 ├── resources/nfse/xsd/      ✅ XSDs oficiais 1.01 fixados (README com origem/hash, MANIFEST.sha256)
-├── government/              ✅ calculadora-rtc-gerador-danfse (submodule, tag 1.0.0); ⏳ RTC Simples (etapa 6b)
-├── scripts/                 ✅ bootstrap_office.py, seed.py, check.sh
+├── government/              ✅ submodules da Receita: calculadora-rtc-gerador-danfse (1.0.0), calculadora-rtc-simples-nacional (1.0.2), calculadora-rtc-regime-regular (1.7.3, só flyway/)
+├── scripts/                 ✅ bootstrap_office.py, seed.py, check.sh, register_certificate.py, build_rtc_simples.sh
 └── tests/
     ├── unit/                ✅
     ├── integration/         ✅
@@ -209,7 +211,8 @@ Todas as tabelas têm `id` (UUID), `tenant_id`, `created_at`, `updated_at` (UTC)
 | `users` | nome, email, hash_senha, papel (`gestor`, `operador`) |
 | `clients` | cnpj, razao_social, nome_contato, regime_tributario, municipio_ibge, uf, inscricao_municipal, anexo_simples, opcao_ibs_cbs (`no_das` / `regime_regular` / `nao_informado`), situacao |
 | `client_contacts` | client_id, telefone_e164, nome, autorizado_a_solicitar (bool) |
-| `invoice_profiles` | client_id, nome, palavras_chave[], cod_servico_nacional, cod_tributacao_municipal, nbs, descricao_padrao, aliquota_iss, retencao_iss, tomador_padrao (json, opcional), ativo |
+| `invoice_profiles` | client_id, nome, palavras_chave[], cod_servico_nacional, cod_tributacao_municipal, nbs, descricao_padrao, aliquota_iss, retencao_iss, tomador_padrao (json, opcional), ativo, c_ativ_sn, c_class_trib (só para a prévia CBS/IBS) |
+| `sn_aliquotas_efetivas` | client_id, competencia (dia 1 do mês; única por cliente), fator_r, impedimento_sublimite, anexos (json no formato da calculadora: `{"III": {"pCBSSN", "pIBSSN", "semRedistribuicaoISS"}}`) — cadastradas pelo gestor, nunca estimadas |
 | `client_credentials` | client_id, tipo (`a1`), referencia_segredo (caminho/ID no cofre), validade, ativo |
 | `conversations` | client_id (nullable), telefone, ultima_mensagem_em |
 | `messages` | conversation_id, wa_message_id (unique), direcao (`in`/`out`), tipo, conteudo, payload_bruto, delivery_status (`sent`/`delivered`/`read`/`failed`, só mensagens de saída), delivery_status_at |
@@ -370,6 +373,14 @@ Código aberto publicado pela Receita no GitHub (Portaria Cotec nº 342/2026, li
 
 **Atualização de versões** (não automática): verificar nova tag → ler notas da versão → atualizar submodule → rodar `tests/fiscal/rtc_regression` → gerar nova imagem → subir.
 
+- **Implementado (etapa 6b):**
+  - **Versões:** `calculadora-rtc-simples-nacional@1.0.2` + `calculadora-rtc-regime-regular@1.7.3` (só `flyway/`, para a base), sem modificação. Imagem por `docker/rtc-simples/Dockerfile` (`maven:3.9-eclipse-temurin-25`, porque o wrapper do upstream vem sem `maven-wrapper.jar`), base gerada no build, perfil offline, `VERSAO_URL` neutralizado (não consulta a instalação online); `scripts/build_rtc_simples.sh` confere os commits.
+  - **Endpoint real:** NFS-e só pelo **não assistido** (`POST /api/calculadora/observabilidade/simples-nacional/nao-assistido`, `tpDoc` 91, 1 item); o assistido só atende NF-e/NFC-e. Por isso a entrada exige as **alíquotas efetivas do Simples**, que o gestor cadastra por cliente e competência (`sn_aliquotas_efetivas`, decisão do responsável em 2026-11-27), e `cAtivSN`/`cClassTrib` no perfil. Versões vêm nos cabeçalhos `x-calc-app-version`/`x-calc-db-version`.
+  - **Entrada** (`modules/rtc/input_builder.py`, puro) lida da DPS válida da versão; `opcao_ibs_cbs` → `regApIBSCBSSN` (`no_das` 1, `regime_regular` 3, `nao_informado` 1 + alerta); MEI omite os campos de apuração.
+  - **Disparo:** job `compute_rtc_preview(request_id, draft_versao)` enfileirado após o commit da análise e de cada edição com DPS válida, e pelo recálculo manual; fila quebrada é auditada.
+  - **Exibição:** a versão 1.0.2 não devolve fundamentação legal no modo Simples — o painel mostra a memória de cálculo.
+  - **Verificado contra o container:** catálogo de atividades do Simples vazio até 2026-12-31 → competência de 2026 recebe **422 VSN-015** (prévia "com erro", esperado); 2027 + atividade 07 + cClassTrib 000001 + Anexo III → `CALCULADO`. Regressão com 6 casos em `tests/fiscal/rtc_regression/` (flag `RUN_RTC_REGRESSION=1`).
+
 ### 9.3.1. Calculadora RTC – Regime Regular
 - Fora do MVP. Apenas declarar a classe `RegimeRegularRtcClient` com `NotImplementedError` e não subir o container.
 
@@ -446,7 +457,10 @@ Estado: ✅ implementado · ⏳ planejado (etapa).
 | ✅ | GET/PUT | `/settings/ai` | gestor | Configurar chave da Claude API, modelos, limite mensal (PUT testa a chave antes de salvar) |
 | ✅ | GET | `/settings/ai/usage` | gestor | Consumo de tokens do mês por modelo |
 | ✅ | GET/POST | `/panel/settings/ai` | gestor | Tela Configurações → Inteligência artificial |
-| ⏳ 6b | POST | `/requests/{id}/rtc-preview` | gestor/operador | Recalcular a prévia CBS/IBS manualmente |
+| ✅ | POST | `/requests/{id}/rtc-preview` | gestor/operador | Recalcular a prévia CBS/IBS da versão vigente (409 sem DPS válida; enfileira o job) |
+| ✅ | POST | `/panel/requests/{id}/rtc-preview` | gestor/operador | Recalcular a prévia pelo painel (CSRF) |
+| ✅ | GET/PUT/DELETE | `/clients/{id}/sn-rates` | gestor | Alíquotas efetivas do Simples por competência (PUT cria ou substitui) |
+| ✅ | POST | `/panel/clients/{id}/sn-rates`, `/panel/clients/{id}/sn-rates/{rid}/delete` | gestor | Seção "Alíquotas efetivas do Simples Nacional" na tela do cliente |
 
 ---
 
@@ -507,13 +521,13 @@ Estado: ✅ implementado · ⏳ planejado (etapa).
 - [x] Linha do tempo completa visível no detalhe da solicitação (eventos existentes até a etapa 5).
 
 ### F11 — Prévia CBS/IBS (Calculadora RTC – Simples Nacional)
-- [ ] Container `rtc-simples` sobe pelo compose a partir do repositório oficial fixado em versão, com healthcheck verde.
-- [ ] Para cliente do Simples com DPS válida, a tela de revisão mostra a prévia com valores, fundamentação legal, alertas e versão da calculadora/base.
-- [ ] Editar o valor no rascunho gera nova prévia vinculada à nova versão do rascunho.
-- [ ] Calculadora fora do ar → solicitação chega normalmente à fila com "prévia indisponível".
-- [ ] Teste garante que nenhum campo da DPS é alterado pelo resultado da RTC.
-- [ ] Cliente fora do Simples → bloco mostra "não aplicável".
-- [ ] `tests/fiscal/rtc_regression/` com pelo menos 5 casos (entrada → saída esperada) gravados a partir da versão fixada, para detectar mudanças ao atualizar.
+- [x] Container `rtc-simples` sobe pelo compose a partir do repositório oficial fixado em versão, com healthcheck verde.
+- [x] Para cliente do Simples com DPS válida, a tela de revisão mostra a prévia com valores, alertas e versão da calculadora/base. _(a 1.0.2 não devolve fundamentação legal no modo Simples: o painel mostra a memória de cálculo; competências de 2026 saem "com erro" VSN-015 porque o cálculo da NFS-e no Simples só vale a partir de 2027)_
+- [x] Editar o valor no rascunho gera nova prévia vinculada à nova versão do rascunho.
+- [x] Calculadora fora do ar → solicitação chega normalmente à fila com "prévia indisponível".
+- [x] Teste garante que nenhum campo da DPS é alterado pelo resultado da RTC.
+- [x] Cliente fora do Simples → bloco mostra "não aplicável".
+- [x] `tests/fiscal/rtc_regression/` com pelo menos 5 casos (entrada → saída esperada) gravados a partir da versão fixada, para detectar mudanças ao atualizar. _(6 casos; rodam contra o container com flag)_
 
 ---
 
@@ -527,7 +541,7 @@ Implementar em etapas pequenas, com testes passando ao fim de cada uma. Não ava
 4. ✅ **IA** (concluída em 2026-11-24; arquivada em `openspec/changes/archive/2026-11-24-etapa-4-ia`) — `CredentialStore`, `LLMProvider` com `AnthropicProvider` (structured outputs), tela de configuração da chave do escritório, `llm_calls`, escalonamento Haiku → Sonnet, prompt, schema de saída, casamento com perfis, parser de valor, agrupamento de mensagens, suíte de fixtures da F3.
 5. ✅ **Workflow + fila de revisão** (concluída em 2026-11-24; arquivada em `openspec/changes/archive/2026-11-24-etapa-5-workflow-fila`) — máquina de estados, telas de fila e detalhe, aprovar/rejeitar/cancelar.
 6. ✅ **DPS** (concluída em 2026-11-24; arquivada em `openspec/changes/archive/2026-11-24-etapa-6-dps`) — builder, XSDs oficiais, validação, edição de rascunho no painel.
-6b. **Prévia RTC Simples** — submodule fixado, script de build da base offline, container `rtc-simples`, `RtcCalculator`, tabela `tax_calculations`, bloco na tela de revisão, testes de regressão.
+6b. ✅ **Prévia RTC Simples** (implementada em 2026-11-27; arquivada em `openspec/changes/archive/2026-11-30-etapa-6b-previa-rtc`) — submodule fixado, script de build da base offline, container `rtc-simples`, `RtcCalculator`, tabela `tax_calculations`, bloco na tela de revisão, testes de regressão.
 7. **Emissão** — reaproveita o `CredentialStore` (criado na etapa 4) para o certificado A1, assinatura, cliente mTLS, tratamento de respostas, idempotência. Testes com respx; teste real manual em Produção Restrita.
 8. ✅ **DANFSe** (concluída em 2026-11-27; arquivada em `openspec/changes/archive/2026-11-27-etapa-8-danfse`) — container, cliente HTTP, armazenamento do PDF.
 9. **Envio ao cliente** — `send_to_client`, janela de 24 h / template, status de entrega, teste da guarda.
@@ -543,7 +557,7 @@ Portão de qualidade local: `scripts/check.sh` (ruff + mypy + pytest). Setup: `R
 
 **Estado atual do código** (verificado em 2026-11-24):
 - Config: `core/config.py` (`Settings`, `get_settings()`); segredos são `SecretStr` (inclui `database_url`, `session_secret`); `safe_summary()` para logs.
-- Banco: `database/base.py` (mixin `StandardColumns`, `check_in`), `database/models/tables.py` (17 tabelas), migrações `0001`–`0004` em `database/migrations/versions/` (Alembic; `alembic.ini` na raiz). `database/session.py` tem `get_session` (dependência FastAPI).
+- Banco: `database/base.py` (mixin `StandardColumns`, `check_in`), `database/models/tables.py` (19 tabelas), migrações `0001`–`0006` em `database/migrations/versions/` (Alembic; `alembic.ini` na raiz). `database/session.py` tem `get_session` (dependência FastAPI).
 - Segurança: `core/security/` (Argon2 em `passwords.py`, CSRF, dependências `current_user`/`require_gestor`/`verify_csrf`); sessão por cookie assinado (`AppSessionMiddleware` em `apps/api/main.py`). Auditoria: `core/audit.record()`.
 - Cadastros: `modules/clients/` (`validation.py` CNPJ/UF/IBGE/alíquota, `phone.py` E.164, `schemas.py`, `service.py` com isolamento por tenant, 404/409 e auditoria). API JSON em `apps/api/routers/clients.py`; painel Jinja2 em `apps/panel/` (rotas `auth.py`, `clients.py`, templates, `static/` com htmx local).
 - API: `apps/api/main.py` + `routers/health.py`, `session.py`, `clients.py`, `whatsapp.py`; worker RQ em `apps/worker/main.py` e jobs em `apps/worker/jobs.py`.
@@ -556,14 +570,15 @@ Portão de qualidade local: `scripts/check.sh` (ruff + mypy + pytest). Setup: `R
 - Escritório único: `core/tenancy.py` (`get_office`), `scripts/bootstrap_office.py` (`bootstrap_office`, roda no start do container `api`; variáveis `OFFICE_*`); `/health` informa `office` (`ok`/`not_configured`); o painel mostra o nome do escritório.
 - Dev: `SEED_PASSWORD=... [SEED_CONTACT_PHONE=...] uv run python -m scripts.seed` (só `APP_ENV=dev`) reutiliza o bootstrap e cria operador demo, 5 clientes, contatos e perfis; `SEED_CONTACT_PHONE` vira o contato autorizado do primeiro cliente (teste real via WhatsApp).
 - DANFSe (etapa 8): `modules/danfse/` (`DanfseClient`, `HttpDanfseClient`, `FakeDanfseClient`, `generate_danfse`); job `apps.worker.jobs.generate_danfse` encadeado após `emit_nfse` autorizado (fila quebrada → auditoria `danfse_enqueue_failed`, sem reemitir); `review.service.retry_danfse`/`start_danfse`/`danfse_status`; bloco "DANFSe" no detalhe com o PDF embutido. Teste manual: `tests/manual/danfse_container.py` (`RUN_DANFSE_CONTAINER=1`, roda num container na rede do compose).
+- Prévia CBS/IBS (etapa 6b): `modules/rtc/` (`RtcCalculator`, `SimplesNacionalRtcClient`, `input_builder` puro, `preview.compute_preview` grava `tax_calculations` e auditoria `rtc_preview_recorded` sem payloads); `modules/sn_rates/` (alíquotas efetivas por cliente/competência, upsert auditado); `review.service` (`valid_draft_versao`, `request_rtc_preview`, `start_rtc_preview`, `rtc_preview` no detalhe, com "desatualizada" e "não aplicável"); job `compute_rtc_preview`. Testes estáticos garantem que `core/ai` e `modules/requests` não importam `modules/rtc`/`sn_rates` (e vice-versa) e que `modules/nfse` não lê a prévia.
 - Testes: `tests/unit` (sem serviços) e `tests/integration` (PostgreSQL/Redis do Compose; `docker compose up -d postgres redis`; fixtures `engine`, `session`, `app_client`).
-- Specs vigentes em `openspec/specs/` (21): `ai-extraction`, `ai-settings`, `app-configuration`, `client-registry`, `credential-store`, `danfse-generation`, `data-persistence`, `dps-generation`, `document-storage`, `dps-validation`, `draft-editing`, `health-monitoring`, `inbound-processing`, `nfse-api-client`, `nfse-emission`, `nfse-signing`, `office-setup`, `panel-authentication`, `request-workflow`, `review-queue`, `whatsapp-webhook`.
-- Qualidade: `scripts/check.sh` roda ruff, mypy (estrito em `core`, `modules`, `database`) e pytest; 930 testes passando em 2026-11-27 (inclui a suíte F3 de 33 mensagens e workers RQ reais).
+- Specs vigentes em `openspec/specs/` (23): `ai-extraction`, `ai-settings`, `app-configuration`, `cbs-ibs-preview`, `client-registry`, `credential-store`, `danfse-generation`, `data-persistence`, `dps-generation`, `document-storage`, `dps-validation`, `draft-editing`, `health-monitoring`, `inbound-processing`, `nfse-api-client`, `nfse-emission`, `nfse-signing`, `office-setup`, `panel-authentication`, `request-workflow`, `review-queue`, `sn-effective-rates`, `whatsapp-webhook`.
+- Qualidade: `scripts/check.sh` roda ruff, mypy (estrito em `core`, `modules`, `database`) e pytest; 1022 testes passando em 2026-11-27 (mais 7 da regressão RTC, que só rodam com flag) (inclui a suíte F3 de 33 mensagens e workers RQ reais).
 - Comandos: `uv sync`, `scripts/check.sh`, `uv run alembic upgrade head`, `docker compose up -d --build`.
 - O que já funciona de ponta a ponta: login do gestor → cadastro de clientes/contatos/perfis → chave da IA do escritório no painel → mensagem assinada no webhook → mensagem gravada sem duplicar → solicitação analisada pela IA → `awaiting_review`/`awaiting_info`/`needs_human` no banco (ainda sem tela de fila). Nada é enviado ao cliente. **Ainda não verificado:** o caminho com a chave real da Anthropic (sem chave de desenvolvimento no ambiente de teste); os testes usam provedor falso e a recusa de chave inválida foi confirmada contra a API real.
 - Todo trabalho novo segue o ciclo OpenSpec acima; ao concluir uma etapa, atualizar esta seção e o status.
 
-**Status:** etapas 1 a 8 implementadas (a 7 arquivada em `openspec/changes/archive/2026-11-24-etapa-7-emissao`, falta o teste real em Produção Restrita; a 8 arquivada em `openspec/changes/archive/2026-11-27-etapa-8-danfse`); ajuste de escritório único aplicado (arquivado em `openspec/changes/archive/2026-11-24-mvp-escritorio-unico`) · próxima: etapa 6b (prévia CBS/IBS, depende dos pontos 6 e 7 da seção 18) ou 9 (envio ao cliente).
+**Status:** etapas 1 a 8 e 6b implementadas (a 7 arquivada em `openspec/changes/archive/2026-11-24-etapa-7-emissao`, falta o teste real em Produção Restrita; a 8 arquivada em `openspec/changes/archive/2026-11-27-etapa-8-danfse`; a 6b arquivada em `openspec/changes/archive/2026-11-30-etapa-6b-previa-rtc`, com os dados reais dos clientes pendentes — ponto 6 da seção 18); ajuste de escritório único aplicado (arquivado em `openspec/changes/archive/2026-11-24-mvp-escritorio-unico`) · próxima: etapa 9 (envio ao cliente; depende do ponto 4 da seção 18).
 
 ## 15. Convenções
 
@@ -620,7 +635,7 @@ CERTS_DIR=/run/secrets/certs
 
 DANFSE_URL=                      # gerador DANFSe oficial; no compose o padrão é http://danfse:8080
 DANFSE_TIMEOUT_SECONDS=30
-RTC_SIMPLES_URL=                 # etapa 6b: http://rtc-simples:8082 (porta do README da tag 1.0.2; caminhos sob /api)
+RTC_SIMPLES_URL=                 # Calculadora RTC Simples; no compose o padrão é http://rtc-simples:8082 (vazio = prévia indisponível)
 RTC_SIMPLES_PROFILE=offline               # offline | online
 RTC_TIMEOUT_SECONDS=5
 STORAGE_DIR=/data/documents

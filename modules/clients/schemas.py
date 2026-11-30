@@ -88,6 +88,9 @@ class ProfileIn(_In):
     retencao_iss: bool = False
     tomador_padrao: dict[str, Any] | None = None
     ativo: bool = True
+    # CBS/IBS preview only (Calculadora RTC – Simples Nacional); never used in the DPS.
+    c_ativ_sn: str | None = None  # atividade do Simples Nacional, 2 dígitos
+    c_class_trib: str | None = None  # classificação tributária IBS/CBS, 6 dígitos
 
     _aliquota = field_validator("aliquota_iss")(validate_aliquota_iss)
 
@@ -99,10 +102,24 @@ class ProfileIn(_In):
             raise ValueError("Informe ao menos uma palavra-chave")
         return cleaned
 
-    @field_validator("cod_tributacao_municipal", "nbs", mode="before")
+    @field_validator("cod_tributacao_municipal", "nbs", "c_ativ_sn", "c_class_trib", mode="before")
     @classmethod
     def _blank_to_none(cls, v: Any) -> Any:
         return None if isinstance(v, str) and not v.strip() else v
+
+    @field_validator("c_ativ_sn")
+    @classmethod
+    def _c_ativ_sn(cls, v: str | None) -> str | None:
+        if v is not None and not (len(v) == 2 and v.isdigit()):
+            raise ValueError("Informe os 2 dígitos da atividade do Simples Nacional (ex.: 01)")
+        return v
+
+    @field_validator("c_class_trib")
+    @classmethod
+    def _c_class_trib(cls, v: str | None) -> str | None:
+        if v is not None and not (len(v) == 6 and v.isdigit()):
+            raise ValueError("Informe os 6 dígitos da classificação tributária (ex.: 000001)")
+        return v
 
 
 class ProfileOut(BaseModel):
@@ -119,3 +136,5 @@ class ProfileOut(BaseModel):
     retencao_iss: bool
     tomador_padrao: dict[str, Any] | None
     ativo: bool
+    c_ativ_sn: str | None = None
+    c_class_trib: str | None = None

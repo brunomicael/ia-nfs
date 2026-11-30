@@ -129,6 +129,8 @@ def test_message_to_review_through_real_rq_workers(engine: Engine, worker_env: W
         draft = s.scalars(select(NfseDraft)).one()
         assert draft.valor == Decimal("1500.00") and draft.dps_xml and not draft.validation_errors
     assert len(provider.calls) == 1
+    # step 6b: a valid DPS queues the informational CBS/IBS preview of version 1
+    assert analysis_queue.rtc_previews == [(uuid.UUID(request_id), 1)]
 
 
 def test_audio_stays_with_the_manager_and_is_never_analyzed(

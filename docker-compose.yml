@@ -7,6 +7,7 @@ x-app: &app
     NFSE_AMBIENTE: ${NFSE_AMBIENTE:-producao_restrita}
     NFSE_BASE_URL: ${NFSE_BASE_URL:-}
     DANFSE_URL: ${DANFSE_URL:-http://danfse:8080}
+    RTC_SIMPLES_URL: ${RTC_SIMPLES_URL:-http://rtc-simples:8082}
     CERTS_DIR: /run/secrets/certs
     STORAGE_DIR: /data/documents
     CREDENTIAL_MASTER_KEY: ${CREDENTIAL_MASTER_KEY:-}
@@ -57,6 +58,19 @@ services:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8080/health/ready"]
       interval: 10s
       timeout: 3s
+      retries: 10
+
+  # Official Calculadora RTC – Simples Nacional (Receita Federal, MIT), offline profile.
+  # Built by scripts/build_rtc_simples.sh from the pinned submodules; internal network only.
+  rtc-simples:
+    build:
+      context: ./government
+      dockerfile: ../docker/rtc-simples/Dockerfile
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9103/health"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
       retries: 10
 
   postgres:

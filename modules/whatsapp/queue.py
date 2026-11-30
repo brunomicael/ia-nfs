@@ -14,6 +14,7 @@ EMISSION_JOB = "apps.worker.jobs.emit_nfse"
 EMISSION_RETRY_INTERVALS = [30, 120, 300]  # seconds; transient failures only
 DANFSE_JOB = "apps.worker.jobs.generate_danfse"
 DANFSE_RETRY_INTERVALS = [30, 120, 300]  # seconds; generator unavailable only
+RTC_PREVIEW_JOB = "apps.worker.jobs.compute_rtc_preview"  # no RQ retry: the client retries once
 QUEUE_NAME = "default"
 
 
@@ -29,6 +30,8 @@ class JobQueue(Protocol):
     def enqueue_emission(self, request_id: uuid.UUID) -> None: ...
 
     def enqueue_danfse(self, request_id: uuid.UUID) -> None: ...
+
+    def enqueue_rtc_preview(self, request_id: uuid.UUID, draft_versao: int) -> None: ...
 
 
 @lru_cache
@@ -79,6 +82,12 @@ class RqJobQueue:
         except Exception as exc:
             raise EnqueueError("could not enqueue DANFSe job") from exc
 
+    def enqueue_rtc_preview(self, request_id: uuid.UUID, draft_versao: int) -> None:
+        try:
+            self._queue.enqueue(RTC_PREVIEW_JOB, str(request_id), draft_versao, job_timeout=60)
+        except Exception as exc:
+            raise EnqueueError("could not enqueue CBS/IBS preview job") from exc
+
 
 class FakeJobQueue:
     """Records enqueued message ids; set ``fail`` to simulate a broken queue."""
@@ -88,6 +97,7 @@ class FakeJobQueue:
         self.analyses: list[tuple[uuid.UUID, int]] = []
         self.emissions: list[uuid.UUID] = []
         self.danfses: list[uuid.UUID] = []
+        self.rtc_previews: list[tuple[uuid.UUID, int]] = []
         self.fail = fail
 
     def enqueue_inbound(self, message_id: uuid.UUID) -> None:
@@ -109,3 +119,8 @@ class FakeJobQueue:
         if self.fail:
             raise EnqueueError("queue unavailable")
         self.danfses.append(request_id)
+
+    def enqueue_rtc_preview(self, request_id: uuid.UUID, draft_versao: int) -> None:
+        if self.fail:
+            raise EnqueueError("queue unavailable")
+        self.rtc_previews.append((request_id, draft_versao))
