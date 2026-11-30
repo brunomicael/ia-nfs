@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from core.audit import record
 from database.models import Conversation, Message, ServiceRequest
 from modules.clients.phone import phone_variants
 from modules.whatsapp.parser import InboundMessage, StatusEvent
@@ -90,4 +91,7 @@ def apply_status(session: Session, event: StatusEvent) -> bool:
         return False
     message.delivery_status = event.status
     message.delivery_status_at = event.timestamp or datetime.now(UTC)
+    record(session, tenant_id=message.tenant_id, actor="system", acao="delivery_status",
+           entidade="messages", entidade_id=message.id,
+           detalhes={"status": event.status, "de": current})  # fmt: skip
     return True

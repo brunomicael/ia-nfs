@@ -24,6 +24,68 @@ curl localhost:8000/health                # {"status":"ok","checks":{...}}
 
 O container `api` aplica as migrações ao iniciar.
 
+## Do zero ao primeiro pedido (passo a passo)
+
+1. **Setup** (acima): `git submodule update --init`, `uv sync`, `cp .env.example .env`.
+2. **Segredos no `.env`** (fora de `APP_ENV=dev` são obrigatórios): `SESSION_SECRET` e `CREDENTIAL_MASTER_KEY`
+   (os comandos de geração estão no próprio `.env.example`), `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`,
+   `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN`, `NFSE_BASE_URL` (Produção Restrita), `CERTS_DIR`.
+3. **Subir tudo:** `scripts/build_rtc_simples.sh` e `docker compose up -d --build`; confira
+   `curl localhost:8000/health`.
+4. **Escritório e gestor:** variáveis `OFFICE_*` (seção abaixo); a senha inicial aparece em
+   `docker compose logs api`. Para dados de demonstração em desenvolvimento: `SEED_PASSWORD=... uv run python -m scripts.seed`.
+5. **Entrar no painel:** `http://localhost:8000/panel/login`.
+6. **Chave da IA:** Configurações → Inteligência artificial (a chave é do escritório; o painel a testa e
+   nunca a mostra de novo). Sem ela, todo pedido vai para a fila como `needs_human`.
+7. **Cadastros:** cliente, contato autorizado (o número que vai escrever pelo WhatsApp) e perfis de nota.
+8. **Certificado A1 do cliente** (ou do escritório como procurador): copie `<ref>.pfx` e a senha para
+   `CERTS_DIR` e rode `uv run python -m scripts.register_certificate --client-cnpj <cnpj> --ref <ref>`.
+9. **Webhook da Meta:** ver «WhatsApp: entrada de mensagens».
+
+## Roteiro de demonstração
+
+**Automatizado** (fakes para WhatsApp, IA, API NFS-e e DANFSe; roda em segundos no CI local):
+
+```bash
+docker compose up -d postgres redis
+uv run pytest tests/integration/test_demo_flow.py tests/integration/test_audit_completeness.py -v
+```
+
+Ele percorre o caminho feliz, os casos `needs_human` (fora do escopo e número desconhecido),
+`awaiting_info`, DPS rejeitada com nova aprovação e as tentativas de emitir/enviar sem aprovação, e varre a
+auditoria (toda transição, correspondência 1:1 entre o que foi produzido e o que foi auditado, nenhum segredo).
+
+**Manual, com os serviços reais** (o que o escritório piloto deve ver):
+
+1. O cliente cadastrado manda pelo WhatsApp: *«Bom dia, preciso de uma nota fiscal de R$ 1.500,00 referente ao
+   serviço de pintura.»*
+2. **O cliente não recebe nenhuma resposta automática.**
+3. Em até ~30 s o pedido aparece em `/panel/queue` como `awaiting_review`, com intenção, valor, perfil, resumo,
+   DPS válida e a prévia informativa de CBS/IBS.
+4. O gestor confere, ajusta o rascunho se preciso e clica **Aprovar emissão**.
+5. A NFS-e é autorizada em Produção Restrita; XML e DANFSe ficam no detalhe do pedido.
+6. O gestor confere o PDF, edita a mensagem e clica **Enviar ao cliente** (com a janela de 24 h aberta; fechada, só
+   o template sai).
+7. O cliente recebe a mensagem com o PDF; o detalhe mostra enviada, entregue e lida.
+8. A linha do tempo mostra cada passo com autor e horário.
+
+Também confira: pedido de declaração de faturamento → `needs_human` sem execução; número desconhecido → fila
+sem resposta; pedido sem valor → `awaiting_info` com a pergunta sugerida; DPS rejeitada → erro legível, correção
+e nova aprovação.
+
+### Testes reais ainda pendentes (fora do CI, com flag explícita)
+
+| O que valida | Comando |
+|---|---|
+| Emissão real em Produção Restrita (formato JSON da API e suposições fiscais) | `RUN_NFSE_RESTRICTED=1 ... uv run python -m tests.manual.emit_restrita` (ver o cabeçalho do arquivo) |
+| Gerador DANFSe com uma NFS-e real | `RUN_DANFSE_CONTAINER=1 ... python -m tests.manual.danfse_container` (ver «DANFSe») |
+| Envio pela Cloud API da Meta (texto, mídia, template) | `RUN_WHATSAPP_SEND=1 ... uv run python -m tests.manual.send_whatsapp text\|document\|template` |
+| Acerto de intenção da IA (meta ≥ 90%) com a chave real | `RUN_LLM_EVAL=1 ANTHROPIC_API_KEY_DEV=... uv run python -m tests.manual.eval_intents` |
+
+Pontos ainda em aberto: texto do template da Meta (hoje, fora da janela de 24 h, só o template sai, sem o PDF),
+notificação ao gestor no próprio WhatsApp, dados reais dos clientes para a prévia RTC e exportar/apagar dados de
+um cliente por script (LGPD).
+
 ## Escritório único de teste
 
 O MVP opera com um só escritório. Defina no `.env` (ou no ambiente) e rode o bootstrap:
@@ -40,7 +102,7 @@ executa o bootstrap ao iniciar. Um CNPJ diferente do escritório existente é re
 
 ## WhatsApp: entrada de mensagens (etapa 3)
 
-O sistema só **recebe** mensagens; nada é enviado ao cliente (o envio é a etapa 9, só por ação do gestor).
+A entrada só **recebe** e grava mensagens: nada é enviado ao cliente por ela (o envio é só por ação do gestor, ver «Envio ao cliente»).
 
 1. No app da Meta (WhatsApp Cloud API) defina o webhook como `https://<host-público>/webhooks/whatsapp`
    com o *verify token* escolhido e assine o campo `messages`. Para testar localmente, exponha a porta

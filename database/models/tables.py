@@ -1,7 +1,7 @@
 """All MVP tables (CLAUDE.md section 7)."""
 
 import uuid
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -17,6 +17,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    func,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -292,6 +293,11 @@ class Approval(StandardColumns, Base):
 
 class AuditLog(StandardColumns, Base):
     __tablename__ = "audit_logs"
+    # Python-side clock (not the transaction's now()): entries written one after another in the
+    # same transaction keep their real order, so the timeline of a request is chronological.
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), server_default=func.now()
+    )
     actor: Mapped[str] = mapped_column(String(64))  # 'system' | 'llm' | user_id
     acao: Mapped[str] = mapped_column(String(100))
     entidade: Mapped[str] = mapped_column(String(50))

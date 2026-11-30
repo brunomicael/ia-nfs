@@ -518,8 +518,8 @@ Estado: ✅ implementado · ⏳ planejado (etapa).
 - [x] Status de entrega da Meta (enviado/entregue/lido) aparece na solicitação.
 
 ### F10 — Auditoria
-- [ ] Toda transição de estado, chamada ao LLM (sem segredos), aprovação, emissão e envio gera `audit_logs`.
-- [x] Linha do tempo completa visível no detalhe da solicitação (eventos existentes até a etapa 5).
+- [x] Toda transição de estado, chamada ao LLM (sem segredos), aprovação, emissão e envio gera `audit_logs`. _(`tests/integration/test_audit_completeness.py`: todo par de estados, correspondência 1:1 com o caminho completo, marcadores de segredo e um vigia que reprova transação com escrita sem auditoria)_
+- [x] Linha do tempo completa visível no detalhe da solicitação, em ordem cronológica e com autor.
 
 ### F11 — Prévia CBS/IBS (Calculadora RTC – Simples Nacional)
 - [x] Container `rtc-simples` sobe pelo compose a partir do repositório oficial fixado em versão, com healthcheck verde.
@@ -546,7 +546,7 @@ Implementar em etapas pequenas, com testes passando ao fim de cada uma. Não ava
 7. **Emissão** — reaproveita o `CredentialStore` (criado na etapa 4) para o certificado A1, assinatura, cliente mTLS, tratamento de respostas, idempotência. Testes com respx; teste real manual em Produção Restrita.
 8. ✅ **DANFSe** (concluída em 2026-11-27; arquivada em `openspec/changes/archive/2026-11-27-etapa-8-danfse`) — container, cliente HTTP, armazenamento do PDF.
 9. ✅ **Envio ao cliente** (implementada em 2026-11-30; arquivada em `openspec/changes/archive/2026-11-30-etapa-9-envio-cliente`) — `send_to_client`, janela de 24 h / template, status de entrega, teste da guarda.
-10. **Fechamento** — auditoria completa, README com setup, roteiro de teste ponta a ponta.
+10. ✅ **Fechamento** (implementada em 2026-11-30; mudança `openspec/changes/etapa-10-fechamento`, a arquivar) — auditoria completa, README com setup, roteiro de teste ponta a ponta.
 
 ---
 
@@ -574,13 +574,13 @@ Portão de qualidade local: `scripts/check.sh` (ruff + mypy + pytest). Setup: `R
 - Prévia CBS/IBS (etapa 6b): `modules/rtc/` (`RtcCalculator`, `SimplesNacionalRtcClient`, `input_builder` puro, `preview.compute_preview` grava `tax_calculations` e auditoria `rtc_preview_recorded` sem payloads); `modules/sn_rates/` (alíquotas efetivas por cliente/competência, upsert auditado); `review.service` (`valid_draft_versao`, `request_rtc_preview`, `start_rtc_preview`, `rtc_preview` no detalhe, com "desatualizada" e "não aplicável"); job `compute_rtc_preview`. Testes estáticos garantem que `core/ai` e `modules/requests` não importam `modules/rtc`/`sn_rates` (e vice-versa) e que `modules/nfse` não lê a prévia.
 - Testes: `tests/unit` (sem serviços) e `tests/integration` (PostgreSQL/Redis do Compose; `docker compose up -d postgres redis`; fixtures `engine`, `session`, `app_client`).
 - Specs vigentes em `openspec/specs/` (25): `ai-extraction`, `ai-settings`, `app-configuration`, `cbs-ibs-preview`, `client-delivery`, `client-registry`, `credential-store`, `danfse-generation`, `data-persistence`, `dps-generation`, `document-storage`, `dps-validation`, `draft-editing`, `health-monitoring`, `inbound-processing`, `nfse-api-client`, `nfse-emission`, `nfse-signing`, `office-setup`, `panel-authentication`, `request-workflow`, `review-queue`, `sn-effective-rates`, `whatsapp-webhook`.
-- Qualidade: `scripts/check.sh` roda ruff, mypy (estrito em `core`, `modules`, `database`) e pytest; 1022 testes passando em 2026-11-27 (mais 7 da regressão RTC, que só rodam com flag) (inclui a suíte F3 de 33 mensagens e workers RQ reais).
+- Qualidade: `scripts/check.sh` roda ruff, mypy (estrito em `core`, `modules`, `database`) e pytest; 1094 testes passando em 2026-11-30 (mais 7 da regressão RTC, que só rodam com flag) (inclui a suíte F3 de 33 mensagens, workers RQ reais, o roteiro de demonstração e as varreduras de auditoria).
 - Comandos: `uv sync`, `scripts/check.sh`, `uv run alembic upgrade head`, `docker compose up -d --build`.
 - Envio (etapa 9): `modules/delivery/service.py::send_to_client` é o único chamador do `WhatsAppClient` (guarda por teste AST); `review.service.send_message` cria a aprovação `approve_send` (snapshot: tipo, texto, hash do PDF) e a consome antes de chamar a Meta (no máximo uma vez); janela de 24 h pela última mensagem `in` da conversa; fora dela, só o template (sem PDF). Pergunta de `awaiting_info` pelo mesmo caminho.
-- O que já funciona de ponta a ponta: login do gestor → cadastro de clientes/contatos/perfis → chave da IA do escritório no painel → mensagem assinada no webhook → mensagem gravada sem duplicar → solicitação analisada pela IA → `awaiting_review`/`awaiting_info`/`needs_human` no banco (ainda sem tela de fila). Nada é enviado ao cliente. **Ainda não verificado:** o caminho com a chave real da Anthropic (sem chave de desenvolvimento no ambiente de teste); os testes usam provedor falso e a recusa de chave inválida foi confirmada contra a API real.
+- O que já funciona de ponta a ponta (com fakes, em `tests/integration/test_demo_flow.py`): login do gestor → cadastros → chave da IA do escritório → mensagem assinada no webhook → análise pela IA → fila de revisão (`awaiting_review`/`awaiting_info`/`needs_human`) → aprovação → emissão → DANFSe → envio pelo gestor → entrega/leitura → linha do tempo auditada. Nada é enviado ao cliente sem o clique do gestor. **Ainda não verificado com serviços reais:** emissão em Produção Restrita, envio pela Meta e o modelo real da Anthropic (os testes usam fakes; a recusa de chave inválida foi confirmada contra a API real).
 - Todo trabalho novo segue o ciclo OpenSpec acima; ao concluir uma etapa, atualizar esta seção e o status.
 
-**Status:** etapas 1 a 8 e 6b implementadas (a 7 arquivada em `openspec/changes/archive/2026-11-24-etapa-7-emissao`, falta o teste real em Produção Restrita; a 8 arquivada em `openspec/changes/archive/2026-11-27-etapa-8-danfse`; a 6b arquivada em `openspec/changes/archive/2026-11-30-etapa-6b-previa-rtc`, com os dados reais dos clientes pendentes — ponto 6 da seção 18); ajuste de escritório único aplicado (arquivado em `openspec/changes/archive/2026-11-24-mvp-escritorio-unico`) · etapa 9 (envio ao cliente) arquivada em `openspec/changes/archive/2026-11-30-etapa-9-envio-cliente`; falta definir/aprovar o template da Meta (ponto 4 da seção 18; hoje fora da janela de 24 h só o template sai, sem o PDF) · próxima: etapa 10 (fechamento).
+**Status:** etapas 1 a 8 e 6b implementadas (a 7 arquivada em `openspec/changes/archive/2026-11-24-etapa-7-emissao`, falta o teste real em Produção Restrita; a 8 arquivada em `openspec/changes/archive/2026-11-27-etapa-8-danfse`; a 6b arquivada em `openspec/changes/archive/2026-11-30-etapa-6b-previa-rtc`, com os dados reais dos clientes pendentes — ponto 6 da seção 18); ajuste de escritório único aplicado (arquivado em `openspec/changes/archive/2026-11-24-mvp-escritorio-unico`) · etapa 9 (envio ao cliente) arquivada em `openspec/changes/archive/2026-11-30-etapa-9-envio-cliente`; falta definir/aprovar o template da Meta (ponto 4 da seção 18; hoje fora da janela de 24 h só o template sai, sem o PDF) · etapa 10 (fechamento: auditoria verificável, roteiro de demonstração automatizado, README) implementada na mudança `openspec/changes/etapa-10-fechamento`, a arquivar. **MVP completo no código;** falta a validação com serviços reais (emissão, Meta, Anthropic), o template da Meta e os dados reais para a prévia RTC. Fora do MVP e ainda inexistente: exportar/apagar dados de um cliente por script (LGPD, seção 11).
 
 ## 15. Convenções
 
@@ -665,10 +665,11 @@ Também deve funcionar:
 - DPS rejeitada pela API → erro legível na fila, pedido pode ser corrigido e reaprovado.
 
 Métricas de aceite:
-- Acerto de intenção ≥ 90% na suíte de fixtures.
-- 0 envios ao cliente sem aprovação (garantido por teste).
-- 0 emissões sem aprovação (garantido por teste).
-- 100% das transições auditadas.
+- Acerto de intenção ≥ 90% na suíte de fixtures. _(suíte de 33 mensagens pronta; medir com o modelo real em `tests/manual/eval_intents.py`)_
+- 0 envios ao cliente sem aprovação (garantido por `test_delivery.py`, `test_delivery_guard.py` e `test_demo_flow.py`).
+- 0 emissões sem aprovação (garantido por `test_emission.py` e `test_demo_flow.py`).
+- 100% das transições auditadas (garantido por `test_audit_completeness.py`).
+- Roteiro desta seção executável de ponta a ponta com fakes: `tests/integration/test_demo_flow.py` (roteiro manual com serviços reais no `README.md`).
 
 ---
 

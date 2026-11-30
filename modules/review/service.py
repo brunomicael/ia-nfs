@@ -468,6 +468,9 @@ def _describe(entry: AuditLog) -> tuple[str, bool]:
             return "Fila indisponível: a prévia CBS/IBS não foi enfileirada", False
         case "danfse_retry_requested":
             return "Nova geração do DANFSe pedida", entry.resultado != "refused"
+        case "dps_built":
+            state = "válida" if d.get("valida") else f"com {d.get('erros')} erro(s)"
+            return f"DPS montada (versão {d.get('versao')}, {state})", ok
         case "delivery_sent":
             what = {"template": "Template", "document": "DANFSe", "text": "Mensagem"}
             return f"{what.get(str(d.get('tipo')), 'Mensagem')} enviado(a) ao cliente", ok
