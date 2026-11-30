@@ -1,12 +1,13 @@
 """Review queue and manager actions (approve / reject / cancel).
 
-Nothing here talks to WhatsApp: no action of the queue sends anything to the client.
+The only action that reaches the client is ``send_message`` (manager only), and it goes through
+``modules.delivery.service.send_to_client`` with a fresh, single-use ``approve_send`` approval.
 """
 
 import hashlib
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import or_, select
@@ -42,6 +43,19 @@ from database.models import (
     TaxCalculation,
     User,
 )
+from modules.delivery.service import (
+    DeliveryRefusedError,
+    Kind,
+    SendResult,
+    build_send_snapshot,
+    last_inbound_at,
+    latest_pdf,
+    origin_conversation,
+    send_to_client,
+    window_open,
+)
+from modules.documents.storage import DocumentStorage
+from modules.whatsapp.client import WhatsAppClient
 from modules.whatsapp.queue import EnqueueError, JobQueue
 
 ALL_STATUSES = "all"
@@ -226,6 +240,67 @@ def rtc_preview(
     return RtcPreview(chosen, bool(chosen) and not current, not_applicable, item, total)
 
 
+@dataclass(frozen=True)
+class DeliveryInfo:
+    """The "send to client" block: what would be sent, the 24 h window and what was sent."""
+
+    kind: Kind | None  # None: nothing can be sent in this state
+    default_text: str
+    window_open: bool | None  # None: no origin conversation
+    last_inbound_at: datetime | None
+    pdf: Document | None
+    sent: list[Message]  # outbound messages of this request (oldest first)
+
+
+DOCUMENT_TEXT = (
+    "Olá! Segue a NFS-e referente ao serviço solicitado. Qualquer dúvida, é só nos avisar."
+)
+
+
+def send_kind(status: str) -> Kind | None:
+    if status == READY_TO_SEND:
+        return "document"
+    if status == AWAITING_INFO:
+        return "question"
+    return None
+
+
+def delivery_info(session: Session, request: ServiceRequest) -> DeliveryInfo | None:
+    kind = send_kind(request.status)
+    ids = [
+        uuid.UUID(str((a.detalhes or {})["message_id"]))
+        for a in session.scalars(
+            select(AuditLog).where(
+                AuditLog.tenant_id == request.tenant_id,
+                AuditLog.entidade == "service_requests",
+                AuditLog.entidade_id == str(request.id),
+                AuditLog.acao.in_(("delivery_sent", "delivery_failed")),
+            )
+        )
+        if (a.detalhes or {}).get("message_id")
+    ]
+    sent = (
+        list(
+            session.scalars(select(Message).where(Message.id.in_(ids)).order_by(Message.created_at))
+        )
+        if ids
+        else []
+    )
+    if kind is None and not sent:
+        return None
+    origin = origin_conversation(session, request)
+    last = last_inbound_at(session, origin[0]) if origin else None
+    text = suggest_question(request.missing_fields) if kind == "question" else DOCUMENT_TEXT
+    return DeliveryInfo(
+        kind=kind,
+        default_text=text,
+        window_open=window_open(last, datetime.now(UTC)) if origin else None,
+        last_inbound_at=last,
+        pdf=latest_pdf(session, request) if kind == "document" else None,
+        sent=sent,
+    )
+
+
 @dataclass
 class RequestDetail:
     request: ServiceRequest
@@ -250,6 +325,7 @@ class RequestDetail:
     can_retry_danfse: bool = False
     rtc: RtcPreview | None = None
     can_request_rtc: bool = False
+    delivery: "DeliveryInfo | None" = None
 
 
 # Outcome events of a DANFSe attempt (at most one per job transaction, so ordering ties within
@@ -392,6 +468,13 @@ def _describe(entry: AuditLog) -> tuple[str, bool]:
             return "Fila indisponível: a prévia CBS/IBS não foi enfileirada", False
         case "danfse_retry_requested":
             return "Nova geração do DANFSe pedida", entry.resultado != "refused"
+        case "delivery_sent":
+            what = {"template": "Template", "document": "DANFSe", "text": "Mensagem"}
+            return f"{what.get(str(d.get('tipo')), 'Mensagem')} enviado(a) ao cliente", ok
+        case "delivery_failed":
+            return f"Falha no envio ao cliente: {d.get('erro')}", False
+        case "delivery_refused":
+            return f"Envio ao cliente recusado: {d.get('motivo')}", False
         case _:
             return entry.acao, ok
 
@@ -497,6 +580,7 @@ def get_detail(session: Session, user: User, request_id: uuid.UUID) -> RequestDe
         can_retry_danfse=request.status == ISSUED,
         rtc=rtc_preview(session, request, draft, client),
         can_request_rtc=bool(draft and draft.dps_xml and not draft.validation_errors),
+        delivery=delivery_info(session, request),
     )
 
 
@@ -701,3 +785,60 @@ def pending_count(session: Session, user: User) -> int:
             )
         )
     )
+
+
+# ---- send to the client (manager only; the single guarded door) ----------------------------
+
+
+class SendNotAllowedError(Exception):
+    pass
+
+
+def send_message(
+    session: Session,
+    user: User,
+    request_id: uuid.UUID,
+    *,
+    text: str | None,
+    wa: WhatsAppClient,
+    storage: DocumentStorage,
+    template_name: str = "",
+    template_language: str = "pt_BR",
+) -> SendResult:
+    """Record a single-use ``approve_send`` for exactly this content and send it.
+
+    Raises ``SendNotAllowedError`` (wrong state) or ``DeliveryRefusedError`` (guard refusal);
+    callers return a 409 instead of re-raising so the audit of the refusal is committed.
+    """
+    request = get_request(session, user, request_id)
+    kind = send_kind(request.status)
+    if kind is None:
+        record(session, tenant_id=request.tenant_id, actor=str(user.id),
+               acao="delivery_refused", entidade="service_requests", entidade_id=request.id,
+               detalhes={"motivo": f"Envio não permitido no estado {request.status}"},
+               resultado="refused")  # fmt: skip
+        raise SendNotAllowedError(
+            "A solicitação precisa estar pronta para enviar ou aguardando informação"
+        )
+    final_text = (text if text is not None else "").strip()
+    if not final_text:
+        final_text = (
+            suggest_question(request.missing_fields) if kind == "question" else DOCUMENT_TEXT
+        )
+    pdf = latest_pdf(session, request) if kind == "document" else None
+    approval = Approval(
+        tenant_id=request.tenant_id, request_id=request.id, user_id=user.id,
+        acao="approve_send", usado=False,
+        payload_snapshot=build_send_snapshot(kind, final_text, pdf.sha256 if pdf else None),
+    )  # fmt: skip
+    session.add(approval)
+    session.flush()
+    _audit_approval(session, user, request, approval)
+    try:
+        return send_to_client(
+            session, request, approval_id=approval.id, kind=kind, text=final_text, wa=wa,
+            storage=storage, template_name=template_name, template_language=template_language,
+        )  # fmt: skip
+    except DeliveryRefusedError:
+        approval.usado = True  # a refused approval must never be reusable
+        raise

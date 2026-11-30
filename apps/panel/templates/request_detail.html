@@ -27,9 +27,20 @@
 <div class="card">
   <h2>Falta informação</h2>
   <p>Campos faltantes: <strong>{{ r.missing_fields | join(", ") }}</strong></p>
+  {% if user.papel == "gestor" and d.delivery and d.delivery.kind == "question" %}
+  <form method="post" action="/panel/requests/{{ r.id }}/send">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="suggested">Pergunta ao cliente (editável)</label>
+    <textarea id="suggested" name="texto" rows="3" maxlength="1024">{{ d.suggested_question }}</textarea>
+    {% if d.delivery.window_open is false %}<p class="muted">Janela de 24 h fechada: a pergunta só pode ser enviada depois que o cliente responder.</p>{% endif %}
+    <p class="muted">Importante: nada é enviado automaticamente ao cliente; a mensagem só sai quando você clica em enviar.</p>
+    <button type="submit">Enviar pergunta ao cliente</button>
+  </form>
+  {% else %}
   <label for="suggested">Texto sugerido para perguntar ao cliente</label>
   <textarea id="suggested" rows="3" readonly>{{ d.suggested_question }}</textarea>
-  <p class="muted">Apenas sugestão: nada é enviado automaticamente ao cliente. O envio, sempre pelo gestor, chega em uma etapa posterior.</p>
+  <p class="muted">Apenas sugestão: nada é enviado automaticamente ao cliente. O envio é feito pelo gestor.</p>
+  {% endif %}
 </div>
 {% endif %}
 
@@ -190,6 +201,38 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <button type="submit">Gerar DANFSe novamente</button>
   </form>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if d.delivery %}
+<div class="card" id="delivery">
+  <h2>Envio ao cliente</h2>
+  {% if d.delivery.kind == "document" %}
+    {% if d.delivery.window_open %}
+    <p>Janela de 24 h <strong>aberta</strong>: o texto e o PDF do DANFSe serão enviados ao cliente.</p>
+    {% elif d.delivery.window_open is false %}
+    <p class="errors">Janela de 24 h <strong>fechada</strong>: será enviado apenas o template aprovado da Meta; o PDF só pode ser enviado depois que o cliente responder.</p>
+    {% endif %}
+    {% if user.papel == "gestor" %}
+    <form method="post" action="/panel/requests/{{ r.id }}/send">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label for="texto">Mensagem (editável)</label>
+      <textarea id="texto" name="texto" rows="3" maxlength="1024">{{ d.delivery.default_text }}</textarea>
+      <p class="muted">O PDF acima será anexado. Nada sai antes de você clicar.</p>
+      <button type="submit">Enviar ao cliente</button>
+    </form>
+    {% endif %}
+  {% endif %}
+  {% if d.delivery.sent %}
+  <h3>Mensagens enviadas</h3>
+  <table><tbody>
+  {% for m in d.delivery.sent %}
+    <tr><td>{{ m.created_at | localtime }}</td><td>{{ m.tipo }}</td>
+        <td>{{ {"sent": "enviada", "delivered": "entregue", "read": "lida", "failed": "falhou"}.get(m.delivery_status, "—") }}
+          {% if m.delivery_status_at %}<span class="muted">· {{ m.delivery_status_at | localtime }}</span>{% endif %}</td></tr>
+  {% endfor %}
+  </tbody></table>
   {% endif %}
 </div>
 {% endif %}

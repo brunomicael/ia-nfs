@@ -169,8 +169,10 @@ def test_unknown_sender_and_other_office_detail(ctx: Ctx, engine: Engine) -> Non
 def test_awaiting_info_shows_missing_fields_and_a_suggested_text_that_is_not_sent(ctx: Ctx) -> None:
     html = ctx.session(ctx.gestor_email).get(f"/panel/requests/{ctx.ids['info']}").text
     assert "Campos faltantes" in html and "amount" in html
-    assert "valor da nota" in html and "Texto sugerido" in html
+    assert "valor da nota" in html and "Pergunta ao cliente (editável)" in html
     assert "nada é enviado automaticamente" in html
+    operator = ctx.session(ctx.operador_email).get(f"/panel/requests/{ctx.ids['info']}").text
+    assert "Texto sugerido" in operator and "Enviar pergunta" not in operator
 
 
 def test_approve_button_is_disabled_with_the_reason_until_the_dps_is_valid(ctx: Ctx) -> None:

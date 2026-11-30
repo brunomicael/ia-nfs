@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     whatsapp_app_secret: SecretStr = SecretStr("")
     whatsapp_verify_token: SecretStr = SecretStr("")
     whatsapp_template_documento_pronto: str = ""
+    whatsapp_template_language: str = "pt_BR"
+    whatsapp_api_version: str = "v21.0"
+    whatsapp_send_timeout_seconds: float = 10.0
     manager_notify_phone: str = ""
 
     llm_provider_default: str = "anthropic"

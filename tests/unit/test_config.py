@@ -37,6 +37,18 @@ def test_danfse_defaults_and_environment(monkeypatch: pytest.MonkeyPatch) -> Non
     assert s.danfse_timeout_seconds == 12.5
 
 
+def test_whatsapp_send_defaults_and_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    s = make(database_url=DB)
+    assert s.whatsapp_template_language == "pt_BR"
+    assert s.whatsapp_api_version == "v21.0"
+    assert s.whatsapp_send_timeout_seconds == 10.0
+    monkeypatch.setenv("WHATSAPP_TEMPLATE_LANGUAGE", "en_US")
+    monkeypatch.setenv("WHATSAPP_SEND_TIMEOUT_SECONDS", "3")
+    s = make(database_url=DB)
+    assert s.whatsapp_template_language == "en_US"
+    assert s.whatsapp_send_timeout_seconds == 3.0
+
+
 def test_reads_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DATABASE_URL", DB)
     assert make().database_url.get_secret_value() == DB

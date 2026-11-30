@@ -56,8 +56,8 @@ Estas regras valem para todo o código. Se uma tarefa parecer exigir quebrá-las
 | F6 | Fila de revisão do gestor (painel) — editar, aprovar, rejeitar | ✅ etapas 5 e 6 (fila, detalhe, editar rascunho com versões, aprovar/rejeitar/cancelar) |
 | F7 | Emissão da NFS-e em Produção Restrita após aprovação | ✅ etapa 7 (formato JSON da API e suposições fiscais ainda a confirmar com `tests/manual/emit_restrita.py`) |
 | F8 | Geração do DANFSe (PDF) via gerador oficial | ✅ etapa 8 (gerador oficial tag 1.0.0; testado com NFS-e escrita à mão, falta uma NFS-e real de Produção Restrita) |
-| F9 | Envio ao cliente pelo WhatsApp **somente** por ação do gestor | — etapa 9 |
-| F10 | Auditoria e histórico por solicitação | 🟡 parcial (cadastros, login, recebimento, IA, toda transição de estado e aprovações auditados, com linha do tempo no detalhe; emissão e DANFSe nas etapas 7 e 8; envio na 9) |
+| F9 | Envio ao cliente pelo WhatsApp **somente** por ação do gestor | ✅ etapa 9 (testado com cliente falso e respx; formatos de mídia/template e o texto do template ainda a confirmar com `tests/manual/send_whatsapp.py`) |
+| F10 | Auditoria e histórico por solicitação | 🟡 parcial (cadastros, login, recebimento, IA, toda transição de estado e aprovações auditados, com linha do tempo no detalhe; emissão e DANFSe nas etapas 7 e 8; envio na etapa 9: `delivery_sent`/`delivery_failed`/`delivery_refused`) |
 | F11 | Prévia informativa de CBS/IBS via Calculadora RTC – Simples Nacional (código aberto da Receita) | ✅ etapa 6b (calculadora 1.0.2; alíquotas efetivas cadastradas pelo gestor; dados reais dos clientes pendentes — ponto 6 da seção 18) |
 
 ### Fora do escopo (não implementar)
@@ -165,12 +165,12 @@ ia-nfs/
 ├── core/
 │   ├── config.py            ✅ Settings
 │   ├── tenancy.py           ✅ get_office (escritório único)
-│   ├── security/            ✅ passwords, csrf, deps (auth/papéis), credentials (CredentialStore); ⏳ guarda de envio (etapa 9)
+│   ├── security/            ✅ passwords, csrf, deps (auth/papéis), credentials (CredentialStore); guarda de envio em `modules/delivery`
 │   ├── audit/               ✅ record()
 │   ├── ai/                  ✅ provider (LLMProvider/AnthropicProvider/Fake), schemas (Extraction), prompts, calls (escalonamento + llm_calls), tools (ToolRouter), keys, stt (interface)
 │   └── workflow/            ✅ states (ciclo de vida), machine (`transition()` auditada e serializada)
 ├── modules/
-│   ├── whatsapp/            ✅ signature, parser, ingestion, queue, dedup; ⏳ cliente de envio (etapa 9)
+│   ├── whatsapp/            ✅ signature, parser, ingestion, queue, dedup, client (WhatsAppClient/Fake), http_client (envio; só `modules/delivery` o usa, garantido por teste)
 │   ├── clients/             ✅ validation, phone, schemas, service
 │   ├── requests/            ✅ intake (identificação, criação e agrupamento), analysis (pipeline da IA), amounts, documents, profiles, decision
 │   ├── ai_settings/         ✅ service (chave/modelos/limites/alertas), usage (consumo mensal)
@@ -179,7 +179,7 @@ ia-nfs/
 │   ├── danfse/              ✅ etapa 8: client (DanfseClient/Fake), http_client, generation (issued → ready_to_send)
 │   ├── rtc/                 ✅ etapa 6b: calculator (RtcCalculator/Null/RegimeRegular/Fake), http_client (SimplesNacionalRtcClient), input_builder (puro), preview
 │   ├── sn_rates/            ✅ etapa 6b: alíquotas efetivas do Simples por cliente e competência (schemas, service)
-│   ├── delivery/            ⏳ etapa 9: send_to_client() — único ponto de envio ao cliente
+│   ├── delivery/            ✅ etapa 9: send_to_client() — único ponto de envio ao cliente (guarda, janela de 24 h, template)
 │   └── documents/           ✅ etapa 7: DocumentStorage (arquivos + SHA-256), save_document
 ├── database/
 │   ├── base.py, session.py  ✅
@@ -330,7 +330,7 @@ Recomendação do sistema: cada escritório (tenant) usa **a sua própria chave 
 - Validar `X-Hub-Signature-256` com o App Secret. Requisição inválida → 401, sem processar.
 - Responder 200 rápido; processamento no worker. **Implementado:** a requisição valida a assinatura sobre o corpo bruto (segredo vazio → 401), grava `conversation` e `message` (idempotente: `wa_message_id` único; Redis só como atalho) e enfileira `process_inbound_message`; falha ao enfileirar → 503 para a Meta reenviar; JSON inválido com assinatura válida → 200 e log; verificação `GET` com token vazio ou errado → 403.
 - Tipos não textuais (imagem, documento, áudio etc.) são gravados com seus metadados e viram `needs_human` ("mídia não interpretada"); reações são ignoradas; não há download de mídia ainda.
-- Eventos de status (`sent`, `delivered`, `read`, `failed`) **nunca** geram solicitação: atualizam `delivery_status` da mensagem de saída de mesmo `wa_message_id`, sem regredir (`sent` < `delivered` < `read`; `failed` só se não houver `read`). Status de mensagem desconhecida só vira log (as linhas de saída são criadas no envio, etapa 9).
+- Eventos de status (`sent`, `delivered`, `read`, `failed`) **nunca** geram solicitação: atualizam `delivery_status` da mensagem de saída de mesmo `wa_message_id`, sem regredir (`sent` < `delivered` < `read`; `failed` só se não houver `read`). Status de mensagem desconhecida só vira log (as linhas de saída são criadas no envio, etapa 9, por `send_to_client`).
 - Número desconhecido: criar `conversation` sem cliente e uma solicitação `unknown_sender` na fila do gestor. **Não responder.**
 - Envio (apenas via `send_to_client`): texto + documento (PDF). Considerar a janela de 24 h de atendimento da Meta: fora dela, o envio exige *template* aprovado. O painel deve mostrar se a janela está aberta e, se fechada, usar o template configurado (`TEMPLATE_DOCUMENTO_PRONTO`).
 
@@ -450,7 +450,8 @@ Estado: ✅ implementado · ⏳ planejado (etapa).
 | ✅ | POST | `/requests/{id}/retry-emission` | gestor | Nova tentativa de emissão (`approved_emission` ou `blocked_credentialing`) |
 | ✅ | POST | `/requests/{id}/retry-danfse` | gestor | Nova geração do DANFSe (só `issued`; enfileira o job, 409 nos demais estados) |
 | ✅ | POST | `/requests/{id}/reject` | gestor | Rejeitar com motivo |
-| ⏳ 9 | POST | `/requests/{id}/send` | gestor | Enviar ao cliente (texto editável + anexos) |
+| ✅ | POST | `/requests/{id}/send` | gestor | Enviar ao cliente (texto editável; DANFSe anexado; em `awaiting_info`, a pergunta). 409 recusa/estado, 422 texto > 1024, 502 falha da Meta |
+| ✅ | POST | `/panel/requests/{id}/send` | gestor | Formulário "Enviar ao cliente" no detalhe |
 | ✅ | POST | `/requests/{id}/cancel` | gestor | Cancelar solicitação |
 | ✅ | POST | `/panel/requests/{id}/approve\|reject\|cancel\|retry-emission\|retry-danfse` | gestor | Ações pelo painel (formulários com CSRF) |
 | ✅ | GET | `/documents/{id}` | gestor/operador | Download de XML/PDF (404 entre escritórios; confere o SHA-256); `?inline=1` exibe o DANFSe no navegador |
@@ -512,9 +513,9 @@ Estado: ✅ implementado · ⏳ planejado (etapa).
 - [x] Gestor visualiza o PDF no painel antes de enviar.
 
 ### F9 — Envio ao cliente
-- [ ] Só ocorre via botão do gestor; texto da mensagem é editável.
-- [ ] Teste automatizado: nenhum outro módulo consegue enviar ao cliente (inspeção de chamadas + teste que falha sem `approval_id`).
-- [ ] Status de entrega da Meta (enviado/entregue/lido) aparece na solicitação.
+- [x] Só ocorre via botão do gestor; texto da mensagem é editável.
+- [x] Teste automatizado: nenhum outro módulo consegue enviar ao cliente (inspeção de chamadas + teste que falha sem `approval_id`). _(`tests/integration/test_delivery_guard.py` e `test_delivery.py`)_
+- [x] Status de entrega da Meta (enviado/entregue/lido) aparece na solicitação.
 
 ### F10 — Auditoria
 - [ ] Toda transição de estado, chamada ao LLM (sem segredos), aprovação, emissão e envio gera `audit_logs`.
@@ -544,7 +545,7 @@ Implementar em etapas pequenas, com testes passando ao fim de cada uma. Não ava
 6b. ✅ **Prévia RTC Simples** (implementada em 2026-11-27; arquivada em `openspec/changes/archive/2026-11-30-etapa-6b-previa-rtc`) — submodule fixado, script de build da base offline, container `rtc-simples`, `RtcCalculator`, tabela `tax_calculations`, bloco na tela de revisão, testes de regressão.
 7. **Emissão** — reaproveita o `CredentialStore` (criado na etapa 4) para o certificado A1, assinatura, cliente mTLS, tratamento de respostas, idempotência. Testes com respx; teste real manual em Produção Restrita.
 8. ✅ **DANFSe** (concluída em 2026-11-27; arquivada em `openspec/changes/archive/2026-11-27-etapa-8-danfse`) — container, cliente HTTP, armazenamento do PDF.
-9. **Envio ao cliente** — `send_to_client`, janela de 24 h / template, status de entrega, teste da guarda.
+9. ✅ **Envio ao cliente** (implementada em 2026-11-30; mudança `openspec/changes/etapa-9-envio-cliente`, a arquivar) — `send_to_client`, janela de 24 h / template, status de entrega, teste da guarda.
 10. **Fechamento** — auditoria completa, README com setup, roteiro de teste ponta a ponta.
 
 ---
@@ -575,10 +576,11 @@ Portão de qualidade local: `scripts/check.sh` (ruff + mypy + pytest). Setup: `R
 - Specs vigentes em `openspec/specs/` (23): `ai-extraction`, `ai-settings`, `app-configuration`, `cbs-ibs-preview`, `client-registry`, `credential-store`, `danfse-generation`, `data-persistence`, `dps-generation`, `document-storage`, `dps-validation`, `draft-editing`, `health-monitoring`, `inbound-processing`, `nfse-api-client`, `nfse-emission`, `nfse-signing`, `office-setup`, `panel-authentication`, `request-workflow`, `review-queue`, `sn-effective-rates`, `whatsapp-webhook`.
 - Qualidade: `scripts/check.sh` roda ruff, mypy (estrito em `core`, `modules`, `database`) e pytest; 1022 testes passando em 2026-11-27 (mais 7 da regressão RTC, que só rodam com flag) (inclui a suíte F3 de 33 mensagens e workers RQ reais).
 - Comandos: `uv sync`, `scripts/check.sh`, `uv run alembic upgrade head`, `docker compose up -d --build`.
+- Envio (etapa 9): `modules/delivery/service.py::send_to_client` é o único chamador do `WhatsAppClient` (guarda por teste AST); `review.service.send_message` cria a aprovação `approve_send` (snapshot: tipo, texto, hash do PDF) e a consome antes de chamar a Meta (no máximo uma vez); janela de 24 h pela última mensagem `in` da conversa; fora dela, só o template (sem PDF). Pergunta de `awaiting_info` pelo mesmo caminho.
 - O que já funciona de ponta a ponta: login do gestor → cadastro de clientes/contatos/perfis → chave da IA do escritório no painel → mensagem assinada no webhook → mensagem gravada sem duplicar → solicitação analisada pela IA → `awaiting_review`/`awaiting_info`/`needs_human` no banco (ainda sem tela de fila). Nada é enviado ao cliente. **Ainda não verificado:** o caminho com a chave real da Anthropic (sem chave de desenvolvimento no ambiente de teste); os testes usam provedor falso e a recusa de chave inválida foi confirmada contra a API real.
 - Todo trabalho novo segue o ciclo OpenSpec acima; ao concluir uma etapa, atualizar esta seção e o status.
 
-**Status:** etapas 1 a 8 e 6b implementadas (a 7 arquivada em `openspec/changes/archive/2026-11-24-etapa-7-emissao`, falta o teste real em Produção Restrita; a 8 arquivada em `openspec/changes/archive/2026-11-27-etapa-8-danfse`; a 6b arquivada em `openspec/changes/archive/2026-11-30-etapa-6b-previa-rtc`, com os dados reais dos clientes pendentes — ponto 6 da seção 18); ajuste de escritório único aplicado (arquivado em `openspec/changes/archive/2026-11-24-mvp-escritorio-unico`) · próxima: etapa 9 (envio ao cliente; depende do ponto 4 da seção 18).
+**Status:** etapas 1 a 8 e 6b implementadas (a 7 arquivada em `openspec/changes/archive/2026-11-24-etapa-7-emissao`, falta o teste real em Produção Restrita; a 8 arquivada em `openspec/changes/archive/2026-11-27-etapa-8-danfse`; a 6b arquivada em `openspec/changes/archive/2026-11-30-etapa-6b-previa-rtc`, com os dados reais dos clientes pendentes — ponto 6 da seção 18); ajuste de escritório único aplicado (arquivado em `openspec/changes/archive/2026-11-24-mvp-escritorio-unico`) · etapa 9 (envio ao cliente) implementada na mudança `openspec/changes/etapa-9-envio-cliente`, a arquivar; falta definir/aprovar o template da Meta (ponto 4 da seção 18; hoje fora da janela de 24 h só o template sai, sem o PDF) · próxima: etapa 10 (fechamento).
 
 ## 15. Convenções
 

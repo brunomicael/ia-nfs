@@ -106,7 +106,7 @@ não duplica nada.
   (`modules/nfse/response_handler.py`). Confirme com `tests/manual/emit_restrita.py`
   (`RUN_NFSE_RESTRICTED=1`, certificado real) junto com as suposições fiscais de `fiscal_mapping.py`.
 - Download dos XMLs: `GET /documents/{id}` (gestor e operador do mesmo escritório). O envio ao cliente
-  fica para a etapa 9.
+  é a etapa 9 (seção «Envio ao cliente»).
 
 ## DANFSe (etapa 8)
 
@@ -259,6 +259,29 @@ exibida uma única vez (vale só para usuários recém-criados).
   `/clients`, `/clients/{id}/contacts`, `/clients/{id}/invoice-profiles`.
 - Cadastros são exclusivos do `gestor`; `operador` recebe 403. Sem sessão: 401 (API) ou redirecionamento ao login (painel).
 
+## Envio ao cliente (etapa 9)
+
+- **Único caminho de saída.** Só `modules/delivery/service.py::send_to_client` chama a API de envio do
+  WhatsApp para um cliente. Ela exige um `approval_id` de ação `approve_send`, do mesmo pedido, ainda não
+  usado e com snapshot igual ao conteúdo (tipo, texto final, hash do PDF). A aprovação é consumida e
+  confirmada **antes** da chamada à Meta: nunca há envio duplicado (uma falha custa um novo clique).
+  `tests/integration/test_delivery_guard.py` falha se outro módulo importar o cliente de envio ou chamar
+  `send_*`.
+- **Ação do gestor.** `POST /requests/{id}/send` (JSON `{"text": "..."}`, só gestor, CSRF) e o formulário
+  "Enviar ao cliente" no detalhe do pedido (texto editável; o PDF do DANFSe vai anexado). Em `ready_to_send`
+  o envio leva o pedido a `sent`; em `awaiting_info` o mesmo caminho envia a pergunta de esclarecimento
+  (estado inalterado). O destino é sempre o telefone da conversa que originou o pedido.
+- **Janela de 24 h.** Aberta se o cliente escreveu nas últimas 24 h: vai texto + PDF. Fechada: só o
+  template `WHATSAPP_TEMPLATE_DOCUMENTO_PRONTO` (idioma `WHATSAPP_TEMPLATE_LANGUAGE`, parâmetro `{{1}}` = razão
+  social do cliente), **sem o PDF**, e o pedido continua `ready_to_send`; depois da resposta do cliente o gestor
+  envia o PDF. Sem template configurado, o envio é recusado com mensagem clara. O texto do template ainda
+  precisa ser definido e aprovado na Meta (ponto 4 da seção 18 do `CLAUDE.md`).
+- **Entrega.** Cada envio grava uma mensagem de saída; os eventos `sent`/`delivered`/`read`/`failed` da Meta
+  (webhook) atualizam seu status, mostrado em "Mensagens enviadas" no detalhe.
+- **Teste real** (número de teste da Meta; fora do CI):
+  `RUN_WHATSAPP_SEND=1 WHATSAPP_PHONE_NUMBER_ID=... WHATSAPP_ACCESS_TOKEN=... WHATSAPP_TEST_TO=+55... uv run python -m tests.manual.send_whatsapp text|document|template`.
+  Os formatos de mídia e template da Cloud API ainda não foram confirmados contra a Meta real.
+
 ## Variáveis de ambiente
 
 Veja `.env.example`. Pontos importantes:
@@ -270,6 +293,8 @@ Veja `.env.example`. Pontos importantes:
   vazia fora dele, a prévia CBS/IBS fica "indisponível" e nada mais muda.
 - `DANFSE_URL` e `DANFSE_TIMEOUT_SECONDS` (etapa 8): no Compose o padrão é `http://danfse:8080`;
   vazia fora dele, o DANFSe fica "não configurado" e a nota continua `issued`.
+- `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_TEMPLATE_DOCUMENTO_PRONTO`, `WHATSAPP_TEMPLATE_LANGUAGE`,
+  `WHATSAPP_API_VERSION` e `WHATSAPP_SEND_TIMEOUT_SECONDS` (etapa 9): usados só no envio ao cliente.
 - `NFSE_AMBIENTE` só aceita `producao_restrita`; qualquer outro valor (inclusive `producao`)
   bloqueia a inicialização.
 - A chave da Claude API é do escritório e é cadastrada no painel (etapa 4), não no `.env`.

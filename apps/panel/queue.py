@@ -8,6 +8,8 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 from starlette.responses import Response
 
+from apps.api.deps.whatsapp import get_whatsapp_client
+from apps.api.routers.documents import get_document_storage
 from apps.api.routers.whatsapp import get_job_queue
 from apps.panel.common import STATUS_LABELS, render
 from core.config import Settings, get_settings
@@ -16,9 +18,12 @@ from core.workflow.machine import InvalidTransitionError
 from database.models import User
 from database.session import get_session
 from modules.clients import service as clients
+from modules.delivery.service import MAX_TEXT_CHARS, DeliveryRefusedError
+from modules.documents.storage import DocumentStorage
 from modules.nfse.drafts import DraftEditError, DraftNotEditableError, edit_draft
 from modules.requests.amounts import parse_money_input
 from modules.review import service
+from modules.whatsapp.client import WhatsAppClient
 from modules.whatsapp.queue import JobQueue
 
 router = APIRouter(prefix="/panel", dependencies=[Depends(current_user), Depends(verify_csrf)])
@@ -26,6 +31,9 @@ Db = Annotated[Session, Depends(get_session)]
 AnyUser = Annotated[User, Depends(current_user)]
 Gestor = Annotated[User, Depends(require_gestor)]
 Queue = Annotated[JobQueue, Depends(get_job_queue)]
+Config = Annotated[Settings, Depends(get_settings)]
+WhatsApp = Annotated[WhatsAppClient, Depends(get_whatsapp_client)]
+Storage = Annotated[DocumentStorage, Depends(get_document_storage)]
 
 NOTICES = {
     "draft": "Rascunho atualizado e DPS regenerada.",
@@ -40,6 +48,11 @@ NOTICES = {
     ),
     "rtc": "Recálculo da prévia CBS/IBS enviado para processamento.",
     "rtc_noqueue": "A fila está indisponível; a prévia CBS/IBS não foi enfileirada. Tente de novo.",
+    "sent": "DANFSe enviado ao cliente.",
+    "template_sent": (
+        "Janela de 24 h fechada: só o template foi enviado. Envie o PDF quando o cliente responder."
+    ),
+    "question_sent": "Pergunta enviada ao cliente.",
     "rejected": "Solicitação rejeitada.",
     "cancelled": "Solicitação cancelada.",
 }
@@ -165,6 +178,36 @@ def retry_danfse(
     queued = service.start_danfse(db, queue, request_id)
     done = "danfse" if queued else "danfse_noqueue"
     return RedirectResponse(f"/panel/requests/{request_id}?done={done}", status_code=303)
+
+
+@router.post("/requests/{request_id}/send")
+async def send(
+    request: Request,
+    request_id: uuid.UUID,
+    db: Db,
+    user: Gestor,
+    wa: WhatsApp,
+    storage: Storage,
+    settings: Config,
+) -> Response:
+    form = await request.form()
+    text = str(form.get("texto") or "")
+    if len(text) > MAX_TEXT_CHARS:
+        error = f"O texto excede {MAX_TEXT_CHARS} caracteres"
+        return _detail_page(request, db, user, request_id, status_code=422, error=error)
+    try:
+        result = service.send_message(
+            db, user, request_id, text=text, wa=wa, storage=storage,
+            template_name=settings.whatsapp_template_documento_pronto,
+            template_language=settings.whatsapp_template_language,
+        )  # fmt: skip
+    except (service.SendNotAllowedError, DeliveryRefusedError) as exc:
+        message = exc.motivo if isinstance(exc, DeliveryRefusedError) else str(exc)
+        db.commit()  # keep the audit of the refusal
+        return _detail_page(request, db, user, request_id, status_code=409, error=message)
+    if result.outcome == "failed":
+        return _detail_page(request, db, user, request_id, status_code=502, error=result.error)
+    return RedirectResponse(f"/panel/requests/{request_id}?done={result.outcome}", status_code=303)
 
 
 @router.post("/requests/{request_id}/reject")

@@ -109,6 +109,8 @@ def test_intake_code_has_no_outbound_client() -> None:
              *(ROOT / "modules" / "requests").rglob("*.py"),
              ROOT / "apps" / "api" / "routers" / "whatsapp.py",
              ROOT / "apps" / "worker" / "jobs.py"]  # fmt: skip
+    # step 9: the outbound client lives in modules/whatsapp but is fenced by test_delivery_guard
+    files = [f for f in files if f.name not in ("client.py", "http_client.py")]
     for path in files:
         source = path.read_text()
         assert "graph.facebook.com" not in source, path
