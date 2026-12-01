@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Como o dado percorre o sistema</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --color-accent: #bf4520;
+      --font-sans: 'Geist', system-ui, sans-serif;
+      --font-serif: 'Instrument Serif', 'Noto Serif', serif;
+      --font-mono: 'Geist Mono', ui-monospace, monospace;
+    }
+    body { font-family: var(--font-sans); background: var(--color-paper); color: var(--color-ink);
+      min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 3rem 2rem; }
+    .frame { max-width: 1120px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    .eyebrow { font-family: var(--font-mono); font-size: 0.66rem; font-weight: 500; letter-spacing: 0.18em;
+      text-transform: uppercase; color: var(--color-muted); margin-bottom: 0.5rem; }
+    h1 { font-family: var(--font-serif); font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem); font-weight: 400;
+      letter-spacing: -0.02em; line-height: 1.15; color: var(--color-ink); margin-bottom: 1.5rem; }
+    svg { width: 100%; min-width: 840px; display: block; }
+    @media print { .diagram-container { overflow-x: visible; } svg { min-width: 0; } }
+
+    .step-number, .step-label, .lane-label, .role-text, .chip-text, .legend-label { font-family: var(--font-mono); text-anchor: middle; }
+    .step-number { fill: #2d3142; font-size: 7px; font-weight: 600; }
+    .step-label { fill: #4f5d75; font-size: 7px; font-weight: 500; letter-spacing: 0.12em; }
+    .lane-label { fill: #4f5d75; font-size: 8px; font-weight: 500; letter-spacing: 0.14em; }
+    .role-text { fill: #2d3142; font-size: 6px; font-weight: 600; }
+    .node-title { fill: #2d3142; font: 600 9px var(--font-sans); text-anchor: middle; }
+    .node-sub { fill: #4f5d75; font: 400 6.5px var(--font-mono); text-anchor: middle; }
+    .node-tool { fill: #5a6580; font: 400 6.5px var(--font-mono); text-anchor: middle; }
+    .chip-text { fill: #fff; font-size: 5px; font-weight: 700; }
+    .focal-text { fill: #bf4520; }
+    .legend-label { fill: #4f5d75; font-size: 7px; font-weight: 500; letter-spacing: 0.12em; text-anchor: end; }
+    .legend-text { fill: #4f5d75; font: 400 7px var(--font-sans); }
+
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Data flow · contabil-ai</p>
+    <h1>Como o dado percorre o sistema</h1>
+    <div class="diagram-container">
+      <svg viewBox="0 0 840 436" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="data-flow-title data-flow-desc">
+        <title id="data-flow-title">Como o dado percorre o sistema</title>
+        <desc id="data-flow-desc">Fluxo de dados por papel: a mensagem do cliente vira JSON e depois DPS em XML, o gestor aprova, o sistema transmite à NFS-e Nacional e o PDF do DANFSe volta ao cliente.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+          <marker id="arr-muted" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6 Z" fill="#4f5d75"/></marker><marker id="arr-accent" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6 Z" fill="#bf4520"/></marker><marker id="arr-link" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6 Z" fill="#2e5aa8"/></marker><pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="11" cy="11" r="0.8" fill="rgba(45,49,66,0.10)"/></pattern>
+        </defs>
+        <rect width="840" height="436" fill="#f5f5f5"/>
+        <rect width="840" height="436" fill="url(#dots)" opacity="0.55"/>
+<rect x="0" y="36" width="840" height="320" fill="none"/>
+        <rect x="140" y="36" width="700" height="80" fill="rgba(45,49,66,0.018)"/>
+        <rect x="140" y="196" width="700" height="80" fill="rgba(45,49,66,0.018)"/>
+        <line x1="0" y1="36" x2="840" y2="36" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+        <line x1="0" y1="116" x2="840" y2="116" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+        <line x1="0" y1="196" x2="840" y2="196" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+        <line x1="0" y1="276" x2="840" y2="276" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+        <line x1="0" y1="356" x2="840" y2="356" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+        <line x1="140" y1="36" x2="140" y2="356" stroke="rgba(45,49,66,0.20)" stroke-width="1"/>
+        <g aria-label="Etapas"><rect x="180" y="6" width="32" height="16" rx="8" fill="rgba(45,49,66,0.12)"/><text x="196" y="17" class="step-number">01</text><text x="196" y="31" class="step-label">RECEBER</text><rect x="292" y="6" width="32" height="16" rx="8" fill="rgba(45,49,66,0.12)"/><text x="308" y="17" class="step-number">02</text><text x="308" y="31" class="step-label">INTERPRETAR</text><rect x="404" y="6" width="32" height="16" rx="8" fill="rgba(45,49,66,0.12)"/><text x="420" y="17" class="step-number">03</text><text x="420" y="31" class="step-label">PREPARAR</text><rect x="516" y="6" width="32" height="16" rx="8" fill="rgba(191,69,32,0.2)"/><text x="532" y="17" class="step-number focal-text">04</text><text x="532" y="31" class="step-label focal-text">REVISAR</text><rect x="628" y="6" width="32" height="16" rx="8" fill="rgba(45,49,66,0.12)"/><text x="644" y="17" class="step-number">05</text><text x="644" y="31" class="step-label">EMITIR</text><rect x="740" y="6" width="32" height="16" rx="8" fill="rgba(45,49,66,0.12)"/><text x="756" y="17" class="step-number">06</text><text x="756" y="31" class="step-label">ENTREGAR</text></g>
+        <g aria-label="Papéis"><text x="70" y="79" class="lane-label">CLIENTE</text><text x="70" y="159" class="lane-label">SISTEMA</text><text x="70" y="239" class="lane-label">GESTOR</text><text x="70" y="312" class="lane-label">ÓRGÃOS &amp;</text><text x="70" y="324" class="lane-label">SERVIÇOS</text></g>
+        <line x1="196" y1="108" x2="196" y2="124" stroke="#4f5d75" stroke-width="1.0" marker-end="url(#arr-muted)"/>
+        <line x1="246" y1="156" x2="258" y2="156" stroke="#4f5d75" stroke-width="1.0" marker-end="url(#arr-muted)"/>
+        <line x1="358" y1="156" x2="370" y2="156" stroke="#4f5d75" stroke-width="1.0" marker-end="url(#arr-muted)"/>
+        <path d="M470 156 H524 Q532 156 532 164 V204" fill="none" stroke="#bf4520" stroke-width="1.2" marker-end="url(#arr-accent)"/>
+        <path d="M582 236 H636 Q644 236 644 228 V188" fill="none" stroke="#4f5d75" stroke-width="1.0" stroke-dasharray="4,3" marker-end="url(#arr-muted)"/>
+        <line x1="658" y1="188" x2="658" y2="284" stroke="#2e5aa8" stroke-width="1.0" marker-end="url(#arr-link)"/>
+        <line x1="694" y1="316" x2="706" y2="316" stroke="#2e5aa8" stroke-width="1.0" marker-end="url(#arr-link)"/>
+        <line x1="756" y1="284" x2="756" y2="268" stroke="#4f5d75" stroke-width="1.0" marker-end="url(#arr-muted)"/>
+        <line x1="756" y1="204" x2="756" y2="108" stroke="#2e5aa8" stroke-width="1.0" marker-end="url(#arr-link)"/>
+        <rect x="479" y="136" width="44" height="12" rx="2" fill="#f5f5f5"/><text x="501" y="145" fill="#bf4520" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">REVISAR</text>
+        <rect x="146" y="44" width="100" height="64" rx="6" fill="#f5f5f5" stroke="rgba(45,49,66,0.25)" stroke-width="1"/><rect x="150" y="48" width="18" height="10" rx="3" fill="rgba(45,49,66,0.12)"/><text x="159" y="55" class="role-text">CLI</text><text x="196" y="67" class="node-title" style="fill:#2d3142">Mensagem</text><text x="196" y="79" class="node-sub">texto ou menu</text><text x="196" y="91" class="node-tool">WhatsApp</text><rect x="226" y="98" width="16" height="8" rx="3" fill="#4a7c59"/><text x="234" y="104" class="chip-text">LS</text>
+        <rect x="146" y="124" width="100" height="64" rx="6" fill="#f5f5f5" stroke="rgba(45,49,66,0.25)" stroke-width="1"/><rect x="150" y="128" width="18" height="10" rx="3" fill="rgba(45,49,66,0.12)"/><text x="159" y="135" class="role-text">SIS</text><text x="196" y="147" class="node-title" style="fill:#2d3142">Webhook</text><text x="196" y="159" class="node-sub">assina · deduplica</text><text x="196" y="171" class="node-tool">FastAPI · Redis</text><rect x="150" y="178" width="16" height="8" rx="3" fill="#4a7c59"/><text x="158" y="184" class="chip-text">LS</text><rect x="226" y="178" width="16" height="8" rx="3" fill="#5e7a9b"/><text x="234" y="184" class="chip-text">DB</text>
+        <rect x="258" y="124" width="100" height="64" rx="6" fill="#f5f5f5" stroke="rgba(45,49,66,0.25)" stroke-width="1"/><rect x="262" y="128" width="18" height="10" rx="3" fill="rgba(45,49,66,0.12)"/><text x="271" y="135" class="role-text">SIS</text><text x="308" y="147" class="node-title" style="fill:#2d3142">Extrai campos</text><text x="308" y="159" class="node-sub">texto → JSON</text><text x="308" y="171" class="node-tool">Claude · Pydantic</text><rect x="262" y="178" width="16" height="8" rx="3" fill="#5e7a9b"/><text x="270" y="184" class="chip-text">DB</text><rect x="338" y="178" width="16" height="8" rx="3" fill="#b8915a"/><text x="346" y="184" class="chip-text">TB</text>
+        <rect x="370" y="124" width="100" height="64" rx="6" fill="#f5f5f5" stroke="rgba(45,49,66,0.25)" stroke-width="1"/><rect x="374" y="128" width="18" height="10" rx="3" fill="rgba(45,49,66,0.12)"/><text x="383" y="135" class="role-text">SIS</text><text x="420" y="147" class="node-title" style="fill:#2d3142">Monta a DPS</text><text x="420" y="159" class="node-sub">perfil + JSON → XML</text><text x="420" y="171" class="node-tool">lxml · XSD 1.01</text><rect x="374" y="178" width="16" height="8" rx="3" fill="#b8915a"/><text x="382" y="184" class="chip-text">TB</text><rect x="450" y="178" width="16" height="8" rx="3" fill="#9c6b50"/><text x="458" y="184" class="chip-text">FL</text>
+        <rect x="482" y="204" width="100" height="64" rx="6" fill="rgba(191,69,32,0.07)" stroke="#bf4520" stroke-width="1.2"/><rect x="486" y="208" width="18" height="10" rx="3" fill="rgba(191,69,32,0.2)"/><text x="495" y="215" class="role-text focal-text">GES</text><text x="532" y="227" class="node-title" style="fill:#2d3142">Revisa e aprova</text><text x="532" y="239" class="node-sub">DPS + prévia</text><text x="532" y="251" class="node-tool">painel</text><rect x="486" y="258" width="16" height="8" rx="3" fill="#9c6b50"/><text x="494" y="264" class="chip-text">FL</text><rect x="562" y="258" width="16" height="8" rx="3" fill="#b8915a"/><text x="570" y="264" class="chip-text">TB</text>
+        <rect x="594" y="124" width="100" height="64" rx="6" fill="#f5f5f5" stroke="rgba(45,49,66,0.25)" stroke-width="1"/><rect x="598" y="128" width="18" height="10" rx="3" fill="rgba(45,49,66,0.12)"/><text x="607" y="135" class="role-text">SIS</text><text x="644" y="147" class="node-title" style="fill:#2d3142">Assina e envia</text><text x="644" y="159" class="node-sub">XML → NFS-e</text><text x="644" y="171" class="node-tool">XMLDSig · mTLS</text><rect x="598" y="178" width="16" height="8" rx="3" fill="#b8915a"/><text x="606" y="184" class="chip-text">TB</text><rect x="674" y="178" width="16" height="8" rx="3" fill="#9c6b50"/><text x="682" y="184" class="chip-text">FL</text>
+        <rect x="594" y="284" width="100" height="64" rx="6" fill="#f5f5f5" stroke="rgba(45,49,66,0.25)" stroke-width="1"/><rect x="598" y="288" width="18" height="10" rx="3" fill="rgba(45,49,66,0.12)"/><text x="607" y="295" class="role-text">ORG</text><text x="644" y="307" class="node-title" style="fill:#2d3142">NFS-e Nacional</text><text x="644" y="319" class="node-sub">autoriza · devolve</text><text x="644" y="331" class="node-tool">Prod. Restrita</text><rect x="598" y="338" width="16" height="8" rx="3" fill="#9c6b50"/><text x="606" y="344" class="chip-text">FL</text><rect x="674" y="338" width="16" height="8" rx="3" fill="#9c6b50"/><text x="682" y="344" class="chip-text">FL</text>
+        <rect x="706" y="284" width="100" height="64" rx="6" fill="#f5f5f5" stroke="rgba(45,49,66,0.25)" stroke-width="1"/><rect x="710" y="288" width="18" height="10" rx="3" fill="rgba(45,49,66,0.12)"/><text x="719" y="295" class="role-text">ORG</text><text x="756" y="307" class="node-title" style="fill:#2d3142">DANFSe</text><text x="756" y="319" class="node-sub">NFS-e → PDF</text><text x="756" y="331" class="node-tool">gerador Receita</text><rect x="710" y="338" width="16" height="8" rx="3" fill="#9c6b50"/><text x="718" y="344" class="chip-text">FL</text><rect x="786" y="338" width="16" height="8" rx="3" fill="#9c6b50"/><text x="794" y="344" class="chip-text">FL</text>
+        <rect x="706" y="204" width="100" height="64" rx="6" fill="#f5f5f5" stroke="rgba(45,49,66,0.25)" stroke-width="1"/><rect x="710" y="208" width="18" height="10" rx="3" fill="rgba(45,49,66,0.12)"/><text x="719" y="215" class="role-text">GES</text><text x="756" y="227" class="node-title" style="fill:#2d3142">Envia ao cliente</text><text x="756" y="239" class="node-sub">texto + PDF</text><text x="756" y="251" class="node-tool">painel · Meta</text><rect x="710" y="258" width="16" height="8" rx="3" fill="#9c6b50"/><text x="718" y="264" class="chip-text">FL</text><rect x="786" y="258" width="16" height="8" rx="3" fill="#9c6b50"/><text x="794" y="264" class="chip-text">FL</text>
+        <rect x="706" y="44" width="100" height="64" rx="6" fill="#f5f5f5" stroke="rgba(45,49,66,0.25)" stroke-width="1"/><rect x="710" y="48" width="18" height="10" rx="3" fill="rgba(45,49,66,0.12)"/><text x="719" y="55" class="role-text">CLI</text><text x="756" y="67" class="node-title" style="fill:#2d3142">Recebe a nota</text><text x="756" y="79" class="node-sub">PDF no WhatsApp</text><text x="756" y="91" class="node-tool">WhatsApp</text><rect x="710" y="98" width="16" height="8" rx="3" fill="#9c6b50"/><text x="718" y="104" class="chip-text">FL</text>
+        <text x="164" y="377" class="legend-label">ETAPAS</text>
+        <rect x="180" y="368" width="24" height="12" rx="6" fill="rgba(45,49,66,0.12)"/><text x="192" y="376" class="step-number">01</text><text x="210" y="377" class="legend-text">Receber</text>
+        <rect x="254" y="368" width="24" height="12" rx="6" fill="rgba(45,49,66,0.12)"/><text x="266" y="376" class="step-number">02</text><text x="284" y="377" class="legend-text">Interpretar</text>
+        <rect x="344" y="368" width="24" height="12" rx="6" fill="rgba(45,49,66,0.12)"/><text x="356" y="376" class="step-number">03</text><text x="374" y="377" class="legend-text">Preparar</text>
+        <rect x="422" y="368" width="24" height="12" rx="6" fill="rgba(191,69,32,0.2)"/><text x="434" y="376" class="step-number focal-text">04</text><text x="452" y="377" class="legend-text">Revisar</text>
+        <rect x="496" y="368" width="24" height="12" rx="6" fill="rgba(45,49,66,0.12)"/><text x="508" y="376" class="step-number">05</text><text x="526" y="377" class="legend-text">Emitir</text>
+        <rect x="566" y="368" width="24" height="12" rx="6" fill="rgba(45,49,66,0.12)"/><text x="578" y="376" class="step-number">06</text><text x="596" y="377" class="legend-text">Entregar</text>
+        <text x="164" y="398" class="legend-label">DADO</text>
+        <rect x="180" y="390" width="16" height="8" rx="3" fill="#4a7c59"/><text x="188" y="396" class="chip-text">LS</text><text x="202" y="398" class="legend-text">Evento</text>
+        <rect x="250" y="390" width="16" height="8" rx="3" fill="#5e7a9b"/><text x="258" y="396" class="chip-text">DB</text><text x="272" y="398" class="legend-text">Dataset</text>
+        <rect x="324" y="390" width="16" height="8" rx="3" fill="#b8915a"/><text x="332" y="396" class="chip-text">TB</text><text x="346" y="398" class="legend-text">Tabela</text>
+        <rect x="394" y="390" width="16" height="8" rx="3" fill="#9c6b50"/><text x="402" y="396" class="chip-text">FL</text><text x="416" y="398" class="legend-text">Arquivo</text>
+        <text x="476" y="398" class="legend-text">chip à esquerda = entrada · à direita = saída</text>
+        <text x="164" y="420" class="legend-label">FLUXO</text>
+        <line x1="180" y1="417" x2="204" y2="417" stroke="#4f5d75" marker-end="url(#arr-muted)"/><text x="212" y="420" class="legend-text">Passagem de dado</text>
+        <line x1="312" y1="417" x2="336" y2="417" stroke="#bf4520" marker-end="url(#arr-accent)"/><text x="344" y="420" class="legend-text">Passagem focal</text>
+        <line x1="436" y1="417" x2="460" y2="417" stroke="#2e5aa8" marker-end="url(#arr-link)"/><text x="468" y="420" class="legend-text">Saída externa</text>
+        <line x1="556" y1="417" x2="580" y2="417" stroke="#4f5d75" stroke-dasharray="4,3" marker-end="url(#arr-muted)"/><text x="588" y="420" class="legend-text">Gatilho do gestor</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>
