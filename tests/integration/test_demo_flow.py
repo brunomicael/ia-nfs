@@ -156,3 +156,36 @@ def test_send_without_a_valid_approval_sends_nothing(demo: Demo) -> None:
                            wa=demo.wa, storage=demo.storage)  # fmt: skip
         s.commit()
     assert demo.wa.calls == [] and demo.status(rid) == "ready_to_send"
+
+
+def test_menu_flow_prepares_the_work_and_only_the_manager_sends_the_note(demo: Demo) -> None:
+    """The automatic menu: the client talks to the system, the manager only reviews the work."""
+    demo.enable_auto_replies()
+    assert demo.auto_say("Oi") is None  # the menu, no request
+    assert demo.auto_say("1") is None and demo.auto_say("R$ 1.500,00") is None
+    assert demo.auto_say("1") is None  # the client's own service list
+    assert demo.auto_say("pular") is None
+    rid = demo.auto_say("pular")  # competence: the current month
+    assert rid is not None and demo.status(rid) == "awaiting_review"
+    texts = [str(d["body"]) for k, d in demo.wa.calls if k == "text"]
+    assert texts[0].startswith("Olá!") and "1 - Emitir nota fiscal" in texts[0]
+    assert texts[-1].startswith("Recebi os dados da nota")
+    assert {k for k, _ in demo.wa.calls} == {"text"}  # automatic = plain text only
+    assert not any(
+        "1500" in t or "1.500" in t for t in texts[1:] if not t.startswith("Qual o valor")
+    )
+    calls_before = len(demo.wa.calls)
+
+    page = demo.detail(rid)  # the manager reviews the prepared work, not the conversation
+    assert "Serviço de pintura" in page and "1.500,00" in page and "Pedido guiado pelo menu" in page
+    assert "Menu de opções enviado(a) automaticamente" in page
+    assert demo.approve(rid).status_code == 200
+    api = FakeNfseClient(submit_results=[authorized(CHAVE, "<NFSe>ok</NFSe>")])
+    assert demo.emit(rid, api) == "authorized" and demo.danfse(rid) == "generated"
+    assert (
+        demo.status(rid) == "ready_to_send" and len(demo.wa.calls) == calls_before
+    )  # still nothing
+
+    assert demo.send(rid, "Segue sua nota").status_code == 200  # the manager's click
+    assert [c[0] for c in demo.wa.calls[calls_before:]] == ["upload", "document"]
+    assert demo.status(rid) == "sent"

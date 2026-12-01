@@ -13,15 +13,19 @@ from apps.api.routers import (
     clients,
     documents,
     health,
+    readiness,
     requests,
     session,
     settings_ai,
+    settings_auto_replies,
     whatsapp,
 )
 from apps.panel import auth as panel_auth
 from apps.panel import clients as panel_clients
 from apps.panel import queue as panel_queue
+from apps.panel import readiness as panel_readiness
 from apps.panel import settings_ai as panel_settings_ai
+from apps.panel import settings_auto_replies as panel_settings_auto_replies
 from apps.panel.common import STATIC_DIR
 from core.config import get_settings
 from core.security.deps import NotAuthenticated
@@ -85,11 +89,15 @@ app.mount("/panel/static", StaticFiles(directory=STATIC_DIR), name="panel-static
 app.include_router(health.router)
 app.include_router(session.router)
 app.include_router(clients.router)
+app.include_router(readiness.router)
 app.include_router(settings_ai.router)
+app.include_router(settings_auto_replies.router)
 app.include_router(requests.router)
 app.include_router(documents.router)
 app.include_router(whatsapp.router)
 app.include_router(panel_auth.router)
 app.include_router(panel_clients.router)
 app.include_router(panel_queue.router)
+app.include_router(panel_readiness.router)
 app.include_router(panel_settings_ai.router)
+app.include_router(panel_settings_auto_replies.router)

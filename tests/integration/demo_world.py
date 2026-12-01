@@ -10,6 +10,7 @@ import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -37,7 +38,9 @@ from database.models import (
 )
 from modules.danfse.client import FakeDanfseClient
 from modules.danfse.generation import DanfseContext, generate_danfse
+from modules.delivery.automatic import send_automatic
 from modules.documents.storage import FileDocumentStorage
+from modules.intake_flow.service import handle_inbound
 from modules.nfse.certificates import env_password_name
 from modules.nfse.client import FakeNfseClient, authorized
 from modules.nfse.emission import EmissionContext, emit_nfse
@@ -155,6 +158,31 @@ class Demo:
             assert request is not None
             s.commit()
             return request.id
+
+    def enable_auto_replies(self) -> None:
+        """Turn the automatic menu on (office opt-in; the master switch is in ``auto_settings``)."""
+        with Session(self.engine) as s:
+            row = s.scalars(select(TenantSettings)).one()
+            row.auto_replies_enabled = True
+            s.commit()
+
+    @property
+    def auto_settings(self) -> Settings:
+        return self.settings.model_copy(update={"auto_replies_enabled": True})
+
+    def auto_say(self, text: str, phone: str = PHONE) -> uuid.UUID | None:
+        """A message through the guided intake (the worker path). Returns a request id or None."""
+        msg = InboundMessage(f"wamid.{uuid.uuid4()}", phone, "text", text, None, None,
+                             {"from": phone.removeprefix("+")})  # fmt: skip
+        with Session(self.engine) as s:
+            message, _ = record_inbound(s, self.tenant_id, msg)
+            s.flush()
+            request = handle_inbound(
+                s, message.id, group_window_seconds=20, settings=self.auto_settings,
+                send=partial(send_automatic, wa=self.wa, settings=self.auto_settings),
+            )  # fmt: skip
+            s.commit()
+            return request.id if request else None
 
     def analyze(self, request_id: uuid.UUID, result: Extraction | None) -> str:
         provider = FakeLLMProvider([ok_call(result)] if result else [])

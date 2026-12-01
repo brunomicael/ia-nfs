@@ -3,7 +3,7 @@
 import os
 import uuid
 from collections.abc import Callable
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
 
 from sqlalchemy.orm import Session, sessionmaker
@@ -12,30 +12,34 @@ from core.ai.provider import ProviderFactory, anthropic_provider_factory
 from core.audit import record
 from core.config import Settings, get_settings
 from core.security.credentials import CredentialStore, make_credential_store
-from core.workflow.states import RECEIVED
-from database.models import ServiceRequest
+from core.workflow.states import AWAITING_REVIEW, RECEIVED
+from database.models import Client, ClientContact, Conversation, ServiceRequest
 from database.session import make_engine, make_session_factory
 from modules.danfse.client import DanfseClient
 from modules.danfse.generation import DanfseContext
 from modules.danfse.generation import generate_danfse as danfse_generation
 from modules.danfse.http_client import HttpDanfseClient
+from modules.delivery.automatic import AutoResult, send_automatic
+from modules.delivery.client_factory import make_whatsapp_client
 from modules.documents.storage import FileDocumentStorage
+from modules.intake_flow.service import handle_inbound
 from modules.nfse.certificates import LoadedCertificate
 from modules.nfse.client import NfseClient
 from modules.nfse.emission import EmissionContext
 from modules.nfse.emission import emit_nfse as emission
 from modules.nfse.http_client import HttpNfseClient
 from modules.requests.analysis import analyze_request as analysis
-from modules.requests.intake import process_inbound_message as intake
 from modules.review import service as review
 from modules.rtc.calculator import RtcCalculator
 from modules.rtc.http_client import SimplesNacionalRtcClient
 from modules.rtc.preview import PreviewContext
 from modules.rtc.preview import compute_preview as rtc_preview
+from modules.whatsapp.client import WhatsAppClient
 from modules.whatsapp.queue import EnqueueError, JobQueue, RqJobQueue
 
 # Replaceable in tests (the worker runs in-process with SimpleWorker).
 PROVIDER_FACTORY: ProviderFactory = anthropic_provider_factory
+WHATSAPP_FACTORY: Callable[[Settings], WhatsAppClient] = make_whatsapp_client
 
 
 class EmissionRetryError(Exception):
@@ -94,19 +98,51 @@ def get_store(settings: Settings) -> CredentialStore:
     )
 
 
+def _automatic_sender(settings: Settings) -> Callable[..., AutoResult]:
+    """``send_automatic`` bound to a lazily created client: nothing is built unless it is used."""
+    state: dict[str, WhatsAppClient] = {}
+
+    def send(
+        session: Session, conversation: Conversation, client: Client, contact: ClientContact,
+        **kwargs: object,
+    ) -> AutoResult:  # fmt: skip
+        if "wa" not in state:
+            state["wa"] = WHATSAPP_FACTORY(settings)
+        return partial(send_automatic, wa=state["wa"], settings=settings)(
+            session,
+            conversation,
+            client,
+            contact,
+            **kwargs,  # type: ignore[arg-type]
+        )
+
+    return send
+
+
 def process_inbound_message(message_id: str) -> str | None:
-    """Create/extend the service request for a stored message and schedule its AI analysis."""
+    """Create/extend the service request for a stored message and schedule its next step.
+
+    With the automatic menu on, a greeting or an answer of a guided flow is consumed here (the
+    fenced ``send_automatic`` replies); everything else takes the regular path.
+    """
     settings = get_settings()
     factory = _factory(settings.database_url.get_secret_value())
     with factory() as session:
-        request = intake(
-            session, uuid.UUID(message_id), group_window_seconds=settings.ai_group_window_seconds
-        )
+        request = handle_inbound(
+            session, uuid.UUID(message_id),
+            group_window_seconds=settings.ai_group_window_seconds, settings=settings,
+            send=_automatic_sender(settings),
+        )  # fmt: skip
         session.commit()
         if request is None:
             return None
+        queue = get_queue(settings)
         if request.status == RECEIVED:
-            get_queue(settings).enqueue_analysis(request.id, settings.ai_group_window_seconds)
+            queue.enqueue_analysis(request.id, settings.ai_group_window_seconds)
+        elif request.status == AWAITING_REVIEW:  # a guided request: informational CBS/IBS preview
+            versao = review.valid_draft_versao(session, request)
+            if versao is not None:
+                review.start_rtc_preview(session, queue, request.id, versao)
         return str(request.id)
 
 

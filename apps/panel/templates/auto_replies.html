@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Menu automático{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Menu automático</h1>
+  <p class="muted">Quando ligado, o sistema responde sozinho a uma saudação do cliente ("oi", "bom dia") com um menu de opções
+    e faz as perguntas fixas de cada opção. Nada de valor, documento ou dado fiscal é enviado automaticamente: notas, DANFSe e
+    qualquer entregável só saem por ação sua. Número desconhecido e contato sem permissão nunca recebem resposta.</p>
+  {% if saved %}<div class="card" style="border-color:var(--ok)">Configuração salva.</div>{% endif %}
+  <p>Chave geral do ambiente (<code>AUTO_REPLIES_ENABLED</code>):
+    <span class="tag">{{ "ligada" if state.master_enabled else "desligada" }}</span>
+    {% if not state.master_enabled %}<span class="muted">· mesmo habilitado abaixo, nada é enviado enquanto o ambiente estiver desligado.</span>{% endif %}</p>
+  <form method="post" action="/panel/settings/auto-replies">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label><input type="checkbox" name="enabled" {% if state.office_enabled %}checked{% endif %}> Habilitar o menu automático neste escritório</label>
+    <p class="muted">Habilite só depois de aprovar o texto do menu e das perguntas (catálogo). Toda alteração é auditada.</p>
+    <p><button type="submit">Salvar</button></p>
+  </form>
+</div>
+{% endblock %}

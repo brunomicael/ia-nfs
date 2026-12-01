@@ -27,6 +27,7 @@ EXPECTED_TABLES = {
     "invoice_profiles", "client_credentials", "conversations", "messages",
     "service_requests", "nfse_drafts", "tax_calculations", "documents", "approvals",
     "audit_logs", "dps_sequences", "nfse_emissions", "sn_aliquotas_efetivas",
+    "client_procurations", "official_source_checks", "conversation_flows",
 }  # fmt: skip
 
 
@@ -362,3 +363,69 @@ def test_sn_rates_competencia_is_the_first_day(session: Session) -> None:
     with pytest.raises(IntegrityError):
         session.flush()
     session.rollback()
+
+
+def test_procuration_constraints(session: Session) -> None:
+    from database.models import ClientProcuration
+
+    tenant = make_tenant(session)
+    client = Client(
+        tenant_id=tenant.id,
+        cnpj="11222333000181",
+        razao_social="C",
+        regime_tributario="simples_nacional",
+        municipio_ibge="3106200",
+        uf="MG",
+    )
+    session.add(client)
+    session.flush()
+    session.add(ClientProcuration(tenant_id=tenant.id, client_id=client.id, situacao="inventada"))
+    with pytest.raises(IntegrityError):
+        session.flush()
+    session.rollback()
+    tenant = make_tenant(session)
+    client = Client(
+        tenant_id=tenant.id,
+        cnpj="11222333000181",
+        razao_social="C",
+        regime_tributario="simples_nacional",
+        municipio_ibge="3106200",
+        uf="MG",
+    )
+    session.add(client)
+    session.flush()
+    session.add(ClientProcuration(tenant_id=tenant.id, client_id=client.id, situacao="ativa"))
+    session.flush()
+    session.add(ClientProcuration(tenant_id=tenant.id, client_id=client.id, situacao="ativa"))
+    with pytest.raises(IntegrityError):  # one procuration per client
+        session.flush()
+
+
+def test_one_active_flow_per_conversation(session: Session) -> None:
+    from database.models import Conversation, ConversationFlow
+
+    tenant = make_tenant(session)
+    client = Client(
+        tenant_id=tenant.id, cnpj="11222333000181", razao_social="C",
+        regime_tributario="simples_nacional", municipio_ibge="3106200", uf="MG",
+    )  # fmt: skip
+    conversation = Conversation(tenant_id=tenant.id, telefone="+5531999990001")
+    session.add_all([client, conversation])
+    session.flush()
+    expires = datetime.now(UTC) + timedelta(minutes=30)
+
+    def flow(situacao: str) -> ConversationFlow:
+        return ConversationFlow(
+            tenant_id=tenant.id, conversation_id=conversation.id, client_id=client.id,
+            expira_em=expires, situacao=situacao,
+        )  # fmt: skip
+
+    session.add_all([flow("concluido"), flow("expirado"), flow("ativo")])
+    session.flush()  # inactive rows may repeat
+    session.add(flow("ativo"))
+    with pytest.raises(IntegrityError):
+        session.flush()
+    session.rollback()
+    session.add(flow("inventado"))
+    with pytest.raises(IntegrityError):
+        session.flush()

@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     app_env: str = "dev"
+    auto_replies_enabled: bool = False  # master switch of the automatic menu (CLAUDE.md rule 1)
+    procuration_stale_days: int = 90  # verification older than this raises an alert
     database_url: SecretStr
     session_secret: SecretStr = SecretStr("")
     redis_url: SecretStr = SecretStr("redis://localhost:6379/0")

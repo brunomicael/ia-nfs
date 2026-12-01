@@ -20,6 +20,7 @@ IMPORT_ALLOWED = (
 # Files that may call the send operations.
 CALL_ALLOWED = (
     ROOT / "modules" / "delivery" / "service.py",
+    ROOT / "modules" / "delivery" / "automatic.py",
     ROOT / "modules" / "whatsapp" / "client.py",
     ROOT / "modules" / "whatsapp" / "http_client.py",
 )
@@ -102,3 +103,53 @@ def test_send_to_client_is_called_only_from_the_review_service() -> None:
                 if name == "send_to_client":
                     offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}")
     assert not offenders, offenders
+
+
+# ---- the automatic path (menu automático, rule 1 exception) is fenced too --------------------
+
+
+def _calls_in(path: Path) -> set[str]:
+    return {
+        node.func.attr
+        for node in ast.walk(ast.parse(path.read_text()))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+    }
+
+
+def test_the_automatic_path_only_ever_sends_plain_text() -> None:
+    """No document, no template, no media upload: only ``send_text`` with catalog text."""
+    used = _calls_in(ROOT / "modules" / "delivery" / "automatic.py") & SEND_METHODS
+    assert used == {"send_text"}
+
+
+def test_send_automatic_accepts_no_free_text_or_document() -> None:
+    import inspect
+
+    from modules.delivery.automatic import send_automatic
+    from modules.intake_flow.catalog import ALLOWED_PARAMS, AUTO_KINDS
+
+    names = set(inspect.signature(send_automatic).parameters)
+    assert not names & {"text", "body", "texto", "mensagem", "message", "document", "pdf", "media"}
+    assert set(AUTO_KINDS) == {"menu", "coleta", "confirmacao_registro"}
+    assert ALLOWED_PARAMS == {"nome", "servicos"}  # no amount, no document number, no key
+
+
+def test_send_automatic_is_called_only_from_the_worker() -> None:
+    allowed = {ROOT / "apps" / "worker" / "jobs.py"}
+    offenders = []
+    for path in _py_files():
+        if path in allowed or path == ROOT / "modules" / "delivery" / "automatic.py":
+            continue
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Call):
+                name = getattr(node.func, "id", getattr(node.func, "attr", None))
+                if name == "send_automatic":
+                    offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}")
+    assert not offenders, offenders
+
+
+def test_the_flow_module_never_touches_the_client_or_the_send_path() -> None:
+    for path in (ROOT / "modules" / "intake_flow").rglob("*.py"):
+        tree = ast.parse(path.read_text())
+        assert not any(_is_outbound(n) for n in _imports(tree)), path
+        assert not _calls_in(path) & SEND_METHODS, path

@@ -19,8 +19,9 @@ O gestor revisa, corrige, aprova e só então algo é emitido e/ou enviado ao cl
 
 Estas regras valem para todo o código. Se uma tarefa parecer exigir quebrá-las, pare e pergunte.
 
-1. **Nada é enviado ao cliente automaticamente.** Nenhuma mensagem, PDF, XML ou confirmação sai para o número do cliente sem uma ação explícita do gestor no painel (`POST /requests/{id}/send`). Isso inclui saudações, "recebemos seu pedido" e perguntas de esclarecimento.
-   - Implementar como **guarda técnica**, não só convenção: o único caminho de código que chama a API de envio do WhatsApp para um cliente é `modules/delivery/send_to_client()`, que exige `approval_id` válido e não usado. Teste automatizado deve garantir isso.
+1. **Nada é enviado ao cliente sem aprovação do gestor, salvo a exceção delimitada do menu automático.** Nenhuma mensagem, PDF, XML, valor, status ou confirmação de trabalho fiscal sai para o número do cliente sem uma ação explícita do gestor no painel (`POST /requests/{id}/send`). Isso inclui "recebemos seu pedido" e perguntas de esclarecimento escritas pelo gestor.
+   - **Exceção (mudança `menu-saudacao-automatica`, desligada por padrão):** com `AUTO_REPLIES_ENABLED` e a habilitação do escritório ligadas, o sistema pode enviar **somente** 3 tipos de mensagem automática, de texto fixo e versionado em catálogo (nunca gerado pela IA, sem valor, documento nem dado fiscal): `menu` (resposta a uma saudação), `coleta` (pergunta fixa de um fluxo guiado) e `confirmacao_registro`. Só para contato autorizado de cliente ativo, dentro da janela de 24 h, com limite de 1 menu por conversa a cada 6 h e 10 mensagens automáticas por conversa por hora. Número desconhecido, contato sem permissão e cliente inativo **nunca** recebem resposta.
+   - Implementar como **guarda técnica**, não só convenção: o único módulo que chama a API de envio do WhatsApp para um cliente é `modules/delivery`: `send_to_client()` (exige `approval_id` válido e não usado) para tudo que é entregável e `send_automatic()` apenas para os 3 tipos acima (texto resolvido no catálogo; não aceita texto livre nem documento). Teste automatizado deve garantir isso.
    - Mensagens automáticas só podem ir para o **número do gestor** (notificações internas), se configurado.
 2. **Nenhuma NFS-e é emitida sem aprovação do gestor.** O sistema prepara e valida a DPS; a transmissão à API Nacional só ocorre após `approve`.
 3. **MVP emite apenas em Produção Restrita** (homologação da NFS-e Nacional). A URL de produção não deve existir no código do MVP; o ambiente vem de variável e o valor `producao` deve ser rejeitado na inicialização.
@@ -68,6 +69,8 @@ Estas regras valem para todo o código. Se uma tarefa parecer exigir quebrá-las
 - Ambiente de produção da NFS-e.
 - Calculadora RTC – Regime Regular (só interface preparada; ver seção 9.3).
 - Uso do resultado da RTC para preencher grupos de IBS/CBS na DPS (fase seguinte).
+
+> **Plano pós-MVP (só planejado, nada implementado):** a mudança ativa `openspec/changes/pos-mvp-escopo-ampliado` descreve, em 5 fases com flags desligadas por padrão, a RTC Regime Regular, IBS/CBS na DPS, produção da NFS-e, PGDAS-D e guias/parcelamentos. **Múltiplos tenants, billing e onboarding foram retirados desse plano** e seguem fora do escopo. Os itens acima continuam proibidos até que cada fase seja aprovada e implementada, o que exige antes reescrever as regras 3, 8 e 9 da seção 2.
 
 **Pedidos fora do escopo** (ex.: "preciso da declaração de faturamento", "atualiza meu DAS") devem ser **reconhecidos e registrados** como solicitação com a intenção correta e status `needs_human`, aparecendo na fila do gestor para tratamento manual. Nada é executado.
 
@@ -179,12 +182,15 @@ ia-nfs/
 │   ├── danfse/              ✅ etapa 8: client (DanfseClient/Fake), http_client, generation (issued → ready_to_send)
 │   ├── rtc/                 ✅ etapa 6b: calculator (RtcCalculator/Null/RegimeRegular/Fake), http_client (SimplesNacionalRtcClient), input_builder (puro), preview
 │   ├── sn_rates/            ✅ etapa 6b: alíquotas efetivas do Simples por cliente e competência (schemas, service)
-│   ├── delivery/            ✅ etapa 9: send_to_client() — único ponto de envio ao cliente (guarda, janela de 24 h, template)
-│   └── documents/           ✅ etapa 7: DocumentStorage (arquivos + SHA-256), save_document
+│   ├── delivery/            ✅ etapa 9: send_to_client() — único ponto de envio ao cliente (guarda, janela de 24 h, template); `automatic.py`: send_automatic() — exceção da regra 1, só menu/coleta/confirmação (catálogo fechado, texto simples)
+│   ├── intake_flow/         ✅ menu automático e coleta guiada: catalog (textos fixos versionados), greeting, validators, service (fluxo), settings (chaves)
+│   ├── documents/           ✅ etapa 7: DocumentStorage (arquivos + SHA-256), save_document
+│   ├── procuration/         ✅ procuração e-CAC por cliente (schemas, service); só informativa
+│   └── readiness/           ✅ checklist de prontidão por fase (checklist puro, service, sources); só informativo
 ├── database/
 │   ├── base.py, session.py  ✅
-│   ├── models/tables.py     ✅ 19 tabelas
-│   └── migrations/versions/ ✅ 0001–0006
+│   ├── models/tables.py     ✅ 22 tabelas
+│   └── migrations/versions/ ✅ 0001–0008
 ├── resources/nfse/xsd/      ✅ XSDs oficiais 1.01 fixados (README com origem/hash, MANIFEST.sha256)
 ├── government/              ✅ submodules da Receita: calculadora-rtc-gerador-danfse (1.0.0), calculadora-rtc-simples-nacional (1.0.2), calculadora-rtc-regime-regular (1.7.3, só flyway/)
 ├── scripts/                 ✅ bootstrap_office.py, seed.py, check.sh, register_certificate.py, build_rtc_simples.sh
@@ -206,7 +212,8 @@ Todas as tabelas têm `id` (UUID), `tenant_id`, `created_at`, `updated_at` (UTC)
 | Tabela | Campos principais |
 |---|---|
 | `tenants` | nome, cnpj |
-| `tenant_settings` | llm_provider (`anthropic` padrão), llm_api_key_ref (referência no `CredentialStore`), llm_key_last4, llm_model_primary, llm_model_fallback, llm_fallback_enabled, llm_monthly_token_cap, llm_confidence_threshold |
+| `tenant_settings` | llm_provider (`anthropic` padrão), llm_api_key_ref (referência no `CredentialStore`), llm_key_last4, llm_model_primary, llm_model_fallback, llm_fallback_enabled, llm_monthly_token_cap, llm_confidence_threshold, auto_replies_enabled (opt-in do menu automático; padrão falso) |
+| `conversation_flows` | conversation_id, client_id, intencao (vazia enquanto o menu está aberto), etapa, coletado (json), tentativas, lembrete_enviado, expira_em (30 min), situacao (`ativo`/`concluido`/`expirado`/`cancelado`); no máximo 1 ativo por conversa |
 | `llm_calls` | request_id, provider, modelo, input_tokens, output_tokens, latencia_ms, status, erro |
 | `users` | nome, email, hash_senha, papel (`gestor`, `operador`) |
 | `clients` | cnpj, razao_social, nome_contato, regime_tributario, municipio_ibge, uf, inscricao_municipal, anexo_simples, opcao_ibs_cbs (`no_das` / `regime_regular` / `nao_informado`), situacao |
@@ -214,6 +221,8 @@ Todas as tabelas têm `id` (UUID), `tenant_id`, `created_at`, `updated_at` (UTC)
 | `invoice_profiles` | client_id, nome, palavras_chave[], cod_servico_nacional, cod_tributacao_municipal, nbs, descricao_padrao, aliquota_iss, retencao_iss, tomador_padrao (json, opcional), ativo, c_ativ_sn, c_class_trib (só para a prévia CBS/IBS) |
 | `sn_aliquotas_efetivas` | client_id, competencia (dia 1 do mês; única por cliente), fator_r, impedimento_sublimite, anexos (json no formato da calculadora: `{"III": {"pCBSSN", "pIBSSN", "semRedistribuicaoISS"}}`) — cadastradas pelo gestor, nunca estimadas |
 | `client_credentials` | client_id, tipo (`a1`), referencia_segredo (caminho/ID no cofre), validade, ativo |
+| `client_procurations` | client_id (única por cliente), servicos[], validade, situacao (`pendente`/`ativa`/`revogada`/`expirada`), verificada_em, forma_verificacao (`manual`/`consulta_oficial`), observacao — procuração e-CAC outorgada ao escritório; sem segredo; só informativa (prontidão) |
+| `official_source_checks` | assunto, url, versao, data_publicacao, verificado_em (vazio = a confirmar), verificado_por, observacao — fontes oficiais conferidas por um gestor (valem 180 dias) |
 | `conversations` | client_id (nullable), telefone, ultima_mensagem_em |
 | `messages` | conversation_id, wa_message_id (unique), direcao (`in`/`out`), tipo, conteudo, payload_bruto, delivery_status (`sent`/`delivered`/`read`/`failed`, só mensagens de saída), delivery_status_at |
 | `service_requests` | client_id, message_ids[], intent, extracted (json), confidence, status, missing_fields[], review_notes |
@@ -288,7 +297,7 @@ Não existem ferramentas de emissão ou envio disponíveis para a IA. Essas aç�
 ### 8.4. Contexto
 - Memória do cliente: cadastro + perfis (PostgreSQL).
 - Memória da conversa: últimas N mensagens do telefone (padrão 10) + solicitações abertas.
-- Mensagens em sequência curta (ex.: 3 mensagens em 60 s) são agrupadas numa única solicitação (janela configurável em Redis).
+- Mensagens em sequência curta (ex.: 3 mensagens em 60 s) são agrupadas numa única solicitação (janela configurável em Redis). Com um fluxo guiado ativo na conversa, a mensagem é resposta ao fluxo e não entra nesse agrupamento (ver 9.1).
 - Não depender do histórico do modelo para nada fiscal.
 
 ### 8.5. Mensagens não textuais
@@ -331,7 +340,8 @@ Recomendação do sistema: cada escritório (tenant) usa **a sua própria chave 
 - Responder 200 rápido; processamento no worker. **Implementado:** a requisição valida a assinatura sobre o corpo bruto (segredo vazio → 401), grava `conversation` e `message` (idempotente: `wa_message_id` único; Redis só como atalho) e enfileira `process_inbound_message`; falha ao enfileirar → 503 para a Meta reenviar; JSON inválido com assinatura válida → 200 e log; verificação `GET` com token vazio ou errado → 403.
 - Tipos não textuais (imagem, documento, áudio etc.) são gravados com seus metadados e viram `needs_human` ("mídia não interpretada"); reações são ignoradas; não há download de mídia ainda.
 - Eventos de status (`sent`, `delivered`, `read`, `failed`) **nunca** geram solicitação: atualizam `delivery_status` da mensagem de saída de mesmo `wa_message_id`, sem regredir (`sent` < `delivered` < `read`; `failed` só se não houver `read`). Status de mensagem desconhecida só vira log (as linhas de saída são criadas no envio, etapa 9, por `send_to_client`).
-- Número desconhecido: criar `conversation` sem cliente e uma solicitação `unknown_sender` na fila do gestor. **Não responder.**
+- Número desconhecido: criar `conversation` sem cliente e uma solicitação `unknown_sender` na fila do gestor. **Não responder** (nem com o menu automático).
+- **Menu automático e coleta guiada** (`modules/intake_flow/`, exceção da regra 1): uma mensagem que seja *somente* uma saudação da lista fechada (oi, olá, bom dia, boa tarde, boa noite, menu, ajuda, opções, início) recebe o menu numerado; o cliente escolhe por número (ou resposta interativa). A emissão de nota é guiada (valor, serviço entre os perfis do próprio cliente, tomador opcional, competência) e cria a solicitação já em `awaiting_review` com a intenção e o perfil escolhidos pelo cliente; as demais opções são "(com o contador)": confirmação fixa e `needs_human`. Texto com conteúdo ("Bom dia, preciso de uma nota…") não dispara o menu e segue direto para a IA. O fluxo expira em 30 min sem enviar nada; no máximo 2 reperguntas por campo.
 - Envio (apenas via `send_to_client`): texto + documento (PDF). Considerar a janela de 24 h de atendimento da Meta: fora dela, o envio exige *template* aprovado. O painel deve mostrar se a janela está aberta e, se fechada, usar o template configurado (`TEMPLATE_DOCUMENTO_PRONTO`).
 
 ### 9.2. NFS-e Nacional (Produção Restrita)
@@ -456,12 +466,17 @@ Estado: ✅ implementado · ⏳ planejado (etapa).
 | ✅ | POST | `/panel/requests/{id}/approve\|reject\|cancel\|retry-emission\|retry-danfse` | gestor | Ações pelo painel (formulários com CSRF) |
 | ✅ | GET | `/documents/{id}` | gestor/operador | Download de XML/PDF (404 entre escritórios; confere o SHA-256); `?inline=1` exibe o DANFSe no navegador |
 | ✅ | GET/PUT | `/settings/ai` | gestor | Configurar chave da Claude API, modelos, limite mensal (PUT testa a chave antes de salvar) |
+| ✅ | GET/PUT | `/settings/auto-replies` | gestor | Habilitar o menu automático no escritório (exige também `AUTO_REPLIES_ENABLED`) |
+| ✅ | GET/POST | `/panel/settings/auto-replies` | gestor | Tela Configurações → Menu automático |
 | ✅ | GET | `/settings/ai/usage` | gestor | Consumo de tokens do mês por modelo |
 | ✅ | GET/POST | `/panel/settings/ai` | gestor | Tela Configurações → Inteligência artificial |
 | ✅ | POST | `/requests/{id}/rtc-preview` | gestor/operador | Recalcular a prévia CBS/IBS da versão vigente (409 sem DPS válida; enfileira o job) |
 | ✅ | POST | `/panel/requests/{id}/rtc-preview` | gestor/operador | Recalcular a prévia pelo painel (CSRF) |
 | ✅ | GET/PUT/DELETE | `/clients/{id}/sn-rates` | gestor | Alíquotas efetivas do Simples por competência (PUT cria ou substitui) |
 | ✅ | POST | `/panel/clients/{id}/sn-rates`, `/panel/clients/{id}/sn-rates/{rid}/delete` | gestor | Seção "Alíquotas efetivas do Simples Nacional" na tela do cliente |
+| ✅ | GET/PUT/DELETE | `/clients/{id}/procuration` | gestor | Procuração e-CAC do cliente (informativa; 404 entre escritórios) |
+| ✅ | GET | `/clients/{id}/readiness`, `/readiness` | gestor | Checklist de prontidão por fase de um cliente e matriz do escritório |
+| ✅ | GET/POST | `/panel/readiness/`, `/panel/readiness/sources...`, `/panel/clients/{id}/procuration` | gestor | Matriz de prontidão, fontes oficiais (confirmar/registrar) e procuração no cliente |
 
 ---
 
@@ -474,7 +489,7 @@ Estado: ✅ implementado · ⏳ planejado (etapa).
 
 ### F2 — Identificação do cliente
 - [x] Telefone cadastrado em `client_contacts` vincula a mensagem ao cliente certo.
-- [x] Telefone não cadastrado gera solicitação `needs_human` / `unknown_sender` e nenhuma resposta.
+- [x] Telefone não cadastrado gera solicitação `needs_human` / `unknown_sender` e nenhuma resposta (nem com o menu automático ligado).
 - [x] Contato sem `autorizado_a_solicitar` gera `needs_human`.
 
 ### F3 — Interpretação
@@ -558,7 +573,7 @@ Portão de qualidade local: `scripts/check.sh` (ruff + mypy + pytest). Setup: `R
 
 **Estado atual do código** (verificado em 2026-11-24):
 - Config: `core/config.py` (`Settings`, `get_settings()`); segredos são `SecretStr` (inclui `database_url`, `session_secret`); `safe_summary()` para logs.
-- Banco: `database/base.py` (mixin `StandardColumns`, `check_in`), `database/models/tables.py` (19 tabelas), migrações `0001`–`0006` em `database/migrations/versions/` (Alembic; `alembic.ini` na raiz). `database/session.py` tem `get_session` (dependência FastAPI).
+- Banco: `database/base.py` (mixin `StandardColumns`, `check_in`), `database/models/tables.py` (22 tabelas), migrações `0001`–`0008` em `database/migrations/versions/` (Alembic; `alembic.ini` na raiz). `database/session.py` tem `get_session` (dependência FastAPI).
 - Segurança: `core/security/` (Argon2 em `passwords.py`, CSRF, dependências `current_user`/`require_gestor`/`verify_csrf`); sessão por cookie assinado (`AppSessionMiddleware` em `apps/api/main.py`). Auditoria: `core/audit.record()`.
 - Cadastros: `modules/clients/` (`validation.py` CNPJ/UF/IBGE/alíquota, `phone.py` E.164, `schemas.py`, `service.py` com isolamento por tenant, 404/409 e auditoria). API JSON em `apps/api/routers/clients.py`; painel Jinja2 em `apps/panel/` (rotas `auth.py`, `clients.py`, templates, `static/` com htmx local).
 - API: `apps/api/main.py` + `routers/health.py`, `session.py`, `clients.py`, `whatsapp.py`; worker RQ em `apps/worker/main.py` e jobs em `apps/worker/jobs.py`.
@@ -571,16 +586,18 @@ Portão de qualidade local: `scripts/check.sh` (ruff + mypy + pytest). Setup: `R
 - Escritório único: `core/tenancy.py` (`get_office`), `scripts/bootstrap_office.py` (`bootstrap_office`, roda no start do container `api`; variáveis `OFFICE_*`); `/health` informa `office` (`ok`/`not_configured`); o painel mostra o nome do escritório.
 - Dev: `SEED_PASSWORD=... [SEED_CONTACT_PHONE=...] uv run python -m scripts.seed` (só `APP_ENV=dev`) reutiliza o bootstrap e cria operador demo, 5 clientes, contatos e perfis; `SEED_CONTACT_PHONE` vira o contato autorizado do primeiro cliente (teste real via WhatsApp).
 - DANFSe (etapa 8): `modules/danfse/` (`DanfseClient`, `HttpDanfseClient`, `FakeDanfseClient`, `generate_danfse`); job `apps.worker.jobs.generate_danfse` encadeado após `emit_nfse` autorizado (fila quebrada → auditoria `danfse_enqueue_failed`, sem reemitir); `review.service.retry_danfse`/`start_danfse`/`danfse_status`; bloco "DANFSe" no detalhe com o PDF embutido. Teste manual: `tests/manual/danfse_container.py` (`RUN_DANFSE_CONTAINER=1`, roda num container na rede do compose).
+- Menu automático (mudança `menu-saudacao-automatica`, arquivada em `openspec/changes/archive/2026-12-01-menu-saudacao-automatica`; **desligado por padrão**): `modules/intake_flow/` decide (saudação → menu → perguntas fixas → solicitação `awaiting_review` com a intenção e o perfil escolhidos pelo cliente; sem IA) e `modules/delivery/automatic.py::send_automatic` envia, só `menu`/`coleta`/`confirmacao_registro`, texto do catálogo (`catalog.py`, versionado, sem valor/documento/dado fiscal), só a contato autorizado de cliente ativo dentro da janela de 24 h, com limite de 1 menu por conversa a cada 6 h e 10 mensagens por conversa por hora (excesso → `needs_human`). O worker compõe os dois (`apps/worker/jobs.py::process_inbound_message`); com as chaves desligadas o comportamento é o anterior. Chaves: `AUTO_REPLIES_ENABLED` + `tenant_settings.auto_replies_enabled` (`/settings/auto-replies`, `/panel/settings/auto-replies`, só gestor, auditado). Auditoria `auto_message_sent`/`auto_message_refused`/`auto_message_failed`/`auto_flow_*`/`auto_inbound_handled`, mostrada na linha do tempo com autor Sistema. Testes: `test_send_automatic.py`, `test_intake_flow.py`, `test_delivery_guard.py` (guarda ampliada), demo em `test_demo_flow.py`. **Falta:** aprovar o texto do catálogo e o teste real com a Meta (`tests/manual/auto_menu.py`).
+- Prontidão fiscal (mudança `cadastro-prontidao-fiscal-cliente`, arquivada em `openspec/changes/archive/2026-12-01-cadastro-prontidao-fiscal-cliente`; falta a verificação visual do painel e o preenchimento dos dados reais dos clientes): `modules/procuration/` (cadastro da procuração, situação derivada da validade, alerta de verificação > `PROCURATION_STALE_DAYS`=90), `modules/readiness/` (`checklist.py` puro com os critérios por fase; `service.py` carrega os fatos; `sources.py` fontes oficiais). API `GET /clients/{id}/readiness`, `GET /readiness`, `/clients/{id}/procuration`; painel: seção no cliente e `/panel/readiness/`. **Só informativo:** teste estático impede que IA, workflow, NFS-e, envio, revisão, RTC, DANFSe, WhatsApp e worker importem esses módulos.
 - Prévia CBS/IBS (etapa 6b): `modules/rtc/` (`RtcCalculator`, `SimplesNacionalRtcClient`, `input_builder` puro, `preview.compute_preview` grava `tax_calculations` e auditoria `rtc_preview_recorded` sem payloads); `modules/sn_rates/` (alíquotas efetivas por cliente/competência, upsert auditado); `review.service` (`valid_draft_versao`, `request_rtc_preview`, `start_rtc_preview`, `rtc_preview` no detalhe, com "desatualizada" e "não aplicável"); job `compute_rtc_preview`. Testes estáticos garantem que `core/ai` e `modules/requests` não importam `modules/rtc`/`sn_rates` (e vice-versa) e que `modules/nfse` não lê a prévia.
 - Testes: `tests/unit` (sem serviços) e `tests/integration` (PostgreSQL/Redis do Compose; `docker compose up -d postgres redis`; fixtures `engine`, `session`, `app_client`).
-- Specs vigentes em `openspec/specs/` (27): `ai-extraction`, `ai-settings`, `app-configuration`, `audit-trail`, `cbs-ibs-preview`, `client-delivery`, `client-registry`, `credential-store`, `danfse-generation`, `data-persistence`, `dps-generation`, `document-storage`, `dps-validation`, `draft-editing`, `end-to-end-flow`, `health-monitoring`, `inbound-processing`, `nfse-api-client`, `nfse-emission`, `nfse-signing`, `office-setup`, `panel-authentication`, `request-workflow`, `review-queue`, `sn-effective-rates`, `whatsapp-webhook`.
-- Qualidade: `scripts/check.sh` roda ruff, mypy (estrito em `core`, `modules`, `database`) e pytest; 1094 testes passando em 2026-11-30 (mais 7 da regressão RTC, que só rodam com flag) (inclui a suíte F3 de 33 mensagens, workers RQ reais, o roteiro de demonstração e as varreduras de auditoria).
+- Specs vigentes em `openspec/specs/` (30, incluindo `client-greeting-menu` e `guided-intake`): `ai-extraction`, `ai-settings`, `app-configuration`, `audit-trail`, `cbs-ibs-preview`, `client-delivery`, `client-greeting-menu`, `client-procuration`, `client-readiness`, `client-registry`, `credential-store`, `danfse-generation`, `data-persistence`, `dps-generation`, `document-storage`, `dps-validation`, `draft-editing`, `end-to-end-flow`, `guided-intake`, `health-monitoring`, `inbound-processing`, `nfse-api-client`, `nfse-emission`, `nfse-signing`, `office-setup`, `panel-authentication`, `request-workflow`, `review-queue`, `sn-effective-rates`, `whatsapp-webhook`.
+- Qualidade: `scripts/check.sh` roda ruff, mypy (estrito em `core`, `modules`, `database`) e pytest; 1242 testes passando e 7 pulados em 2026-12-01 (os pulados são a regressão RTC e testes manuais, que só rodam com flag) (inclui a suíte F3 de 33 mensagens, workers RQ reais, o roteiro de demonstração e as varreduras de auditoria).
 - Comandos: `uv sync`, `scripts/check.sh`, `uv run alembic upgrade head`, `docker compose up -d --build`.
 - Envio (etapa 9): `modules/delivery/service.py::send_to_client` é o único chamador do `WhatsAppClient` (guarda por teste AST); `review.service.send_message` cria a aprovação `approve_send` (snapshot: tipo, texto, hash do PDF) e a consome antes de chamar a Meta (no máximo uma vez); janela de 24 h pela última mensagem `in` da conversa; fora dela, só o template (sem PDF). Pergunta de `awaiting_info` pelo mesmo caminho.
 - O que já funciona de ponta a ponta (com fakes, em `tests/integration/test_demo_flow.py`): login do gestor → cadastros → chave da IA do escritório → mensagem assinada no webhook → análise pela IA → fila de revisão (`awaiting_review`/`awaiting_info`/`needs_human`) → aprovação → emissão → DANFSe → envio pelo gestor → entrega/leitura → linha do tempo auditada. Nada é enviado ao cliente sem o clique do gestor. **Ainda não verificado com serviços reais:** emissão em Produção Restrita, envio pela Meta e o modelo real da Anthropic (os testes usam fakes; a recusa de chave inválida foi confirmada contra a API real).
 - Todo trabalho novo segue o ciclo OpenSpec acima; ao concluir uma etapa, atualizar esta seção e o status.
 
-**Status:** etapas 1 a 8 e 6b implementadas (a 7 arquivada em `openspec/changes/archive/2026-11-24-etapa-7-emissao`, falta o teste real em Produção Restrita; a 8 arquivada em `openspec/changes/archive/2026-11-27-etapa-8-danfse`; a 6b arquivada em `openspec/changes/archive/2026-11-30-etapa-6b-previa-rtc`, com os dados reais dos clientes pendentes — ponto 6 da seção 18); ajuste de escritório único aplicado (arquivado em `openspec/changes/archive/2026-11-24-mvp-escritorio-unico`) · etapa 9 (envio ao cliente) arquivada em `openspec/changes/archive/2026-11-30-etapa-9-envio-cliente`; falta definir/aprovar o template da Meta (ponto 4 da seção 18; hoje fora da janela de 24 h só o template sai, sem o PDF) · etapa 10 (fechamento: auditoria verificável, roteiro de demonstração automatizado, README) arquivada em `openspec/changes/archive/2026-11-30-etapa-10-fechamento`. **MVP completo no código;** falta a validação com serviços reais (emissão, Meta, Anthropic), o template da Meta e os dados reais para a prévia RTC. Fora do MVP e ainda inexistente: exportar/apagar dados de um cliente por script (LGPD, seção 11).
+**Status:** etapas 1 a 8 e 6b implementadas (a 7 arquivada em `openspec/changes/archive/2026-11-24-etapa-7-emissao`, falta o teste real em Produção Restrita; a 8 arquivada em `openspec/changes/archive/2026-11-27-etapa-8-danfse`; a 6b arquivada em `openspec/changes/archive/2026-11-30-etapa-6b-previa-rtc`, com os dados reais dos clientes pendentes — ponto 6 da seção 18); ajuste de escritório único aplicado (arquivado em `openspec/changes/archive/2026-11-24-mvp-escritorio-unico`) · etapa 9 (envio ao cliente) arquivada em `openspec/changes/archive/2026-11-30-etapa-9-envio-cliente`; falta definir/aprovar o template da Meta (ponto 4 da seção 18; hoje fora da janela de 24 h só o template sai, sem o PDF) · etapa 10 (fechamento: auditoria verificável, roteiro de demonstração automatizado, README) arquivada em `openspec/changes/archive/2026-11-30-etapa-10-fechamento`. **MVP completo no código;** falta a validação com serviços reais (emissão, Meta, Anthropic), o template da Meta e os dados reais para a prévia RTC. Depois do MVP: cadastro de procuração e prontidão fiscal por cliente (mudança arquivada em 2026-12-01, informativa) e o plano `pos-mvp-escopo-ampliado` (apenas planejado, nenhuma tarefa iniciada). Fora do MVP e ainda inexistente: exportar/apagar dados de um cliente por script (LGPD, seção 11).
 
 ## 15. Convenções
 
@@ -640,6 +657,8 @@ DANFSE_TIMEOUT_SECONDS=30
 RTC_SIMPLES_URL=                 # Calculadora RTC Simples; no compose o padrão é http://rtc-simples:8082 (vazio = prévia indisponível)
 RTC_SIMPLES_PROFILE=offline               # offline | online
 RTC_TIMEOUT_SECONDS=5
+PROCURATION_STALE_DAYS=90        # verificação da procuração e-CAC mais antiga que isto gera alerta (prontidão)
+AUTO_REPLIES_ENABLED=false       # chave geral do menu automático (exceção da regra 1); exige também a habilitação do escritório no painel
 STORAGE_DIR=/data/documents
 ```
 
@@ -650,7 +669,7 @@ STORAGE_DIR=/data/documents
 Roteiro de demonstração que deve funcionar do início ao fim:
 
 1. Cliente cadastrado manda pelo WhatsApp: *"Bom dia, preciso de uma nota fiscal de R$ 1.500,00 referente ao serviço de pintura."*
-2. **O cliente não recebe nenhuma resposta automática.**
+2. **O cliente não recebe resposta automática ao pedido de nota** (com o menu automático ligado, só recebe o menu e as perguntas fixas de coleta, nunca dado fiscal).
 3. Em até 30 s a solicitação aparece na fila do gestor como `awaiting_review`, com intenção, valor, perfil "Serviço de pintura", resumo, DPS válida e a **prévia informativa de CBS/IBS** da Calculadora RTC – Simples Nacional (com fundamentação legal e versão da calculadora).
 4. Gestor confere, ajusta se precisar e aprova.
 5. NFS-e é autorizada em Produção Restrita; XML e DANFSe ficam disponíveis no painel.
@@ -680,7 +699,7 @@ Métricas de aceite:
 3. Se o gestor quer receber notificação no próprio WhatsApp a cada nova solicitação ou só pelo painel.
 4. Texto do template da Meta para envio fora da janela de 24 h.
 5. ~~Política para mensagens de áudio~~ **Definido e implementado (etapa 4):** áudio vai para `needs_human`; a interface `SpeechToText` existe só como declaração (implementação nula), sem transcrição nem download de mídia por ora.
-6. **Pendente (adiado pelo responsável em 2026-11-27):** para cada cliente de teste, anexo do Simples, opção de apuração de IBS/CBS (no DAS ou regime regular) e cClassTrib/NBS de cada serviço — necessários para a prévia RTC. A etapa 6b pode ser implementada e testada com dados fictícios; sem esses dados, a prévia dos clientes reais fica `indisponivel` ou com o alerta de opção não informada.
+6. **Pendente (adiado pelo responsável em 2026-11-27; a matriz `/panel/readiness/` mostra o que falta por cliente):** para cada cliente de teste, anexo do Simples, opção de apuração de IBS/CBS (no DAS ou regime regular) e cClassTrib/NBS de cada serviço — necessários para a prévia RTC. A etapa 6b pode ser implementada e testada com dados fictícios; sem esses dados, a prévia dos clientes reais fica `indisponivel` ou com o alerta de opção não informada.
 7. ~~Qual tag da Calculadora RTC – Simples Nacional fixar~~ **Definido em 2026-11-27** (tags mais recentes publicadas; revisar se surgir tag nova até o início da 6b):
    - `receitafederal/calculadora-rtc-simples-nacional` → tag **`1.0.2`** (commit `f90b6525e6d5823e784baecfc6fef0ad2f04b74f`, 2026-11-18; MIT). Única outra tag: `0.0.6`.
    - A base offline é gerada pelos scripts Flyway do **outro** repositório `receitafederal/calculadora-rtc-regime-regular` (diretório `flyway/`, ADR001/ADR009 da calculadora) → tag **`1.7.3`** (commit `354241487cc78173aa4836084b4a29c4da29d353`, 2026-11-26; inclui `V0071` cálculo do Simples para NF-e/NFS-e e `V0074` vigências de NBS/indicador de operação). Fixar também como submodule (só os scripts são usados) e registrar as duas versões em `tax_calculations.versao_app`/`versao_base` via `GET /api/versao`.

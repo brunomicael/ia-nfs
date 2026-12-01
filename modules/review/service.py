@@ -471,6 +471,30 @@ def _describe(entry: AuditLog) -> tuple[str, bool]:
         case "dps_built":
             state = "válida" if d.get("valida") else f"com {d.get('erros')} erro(s)"
             return f"DPS montada (versão {d.get('versao')}, {state})", ok
+        case "auto_message_sent":
+            what = {"menu": "Menu de opções", "coleta": "Pergunta de coleta",
+                    "confirmacao_registro": "Confirmação de registro"}  # fmt: skip
+            return f"{what.get(str(d.get('kind')), 'Mensagem')} enviado(a) automaticamente", ok
+        case "auto_message_refused":
+            return f"Mensagem automática não enviada: {d.get('motivo')}", False
+        case "auto_flow_started":
+            return "Menu aberto: o cliente escolhe uma opção", ok
+        case "auto_flow_completed":
+            return "Coleta guiada concluída", ok
+        case "auto_flow_cancelled":
+            return f"Coleta guiada encerrada: {d.get('motivo') or 'sem resposta válida'}", ok
+        case "auto_flow_expired":
+            return "Coleta guiada expirou sem resposta do cliente (nada foi enviado)", ok
+        case "auto_inbound_handled":
+            what = {"menu": "pediu o menu", "escolha": "escolheu uma opção",
+                    "resposta": "respondeu à pergunta", "repergunta": "resposta inválida, repetida",
+                    "lembrete": "resposta fora do menu", "contador": "escolheu opção do contador",
+                    "coleta_concluida": "última resposta recebida",
+                    "tentativas_esgotadas": "respostas inválidas esgotaram as tentativas",
+                    "sem_perfil": "sem perfil de nota"}  # fmt: skip
+            return f"Cliente {what.get(str(d.get('tratamento')), 'enviou mensagem')}", ok
+        case "auto_message_failed":
+            return f"Falha no envio automático: {d.get('erro')}", False
         case "delivery_sent":
             what = {"template": "Template", "document": "DANFSe", "text": "Mensagem"}
             return f"{what.get(str(d.get('tipo')), 'Mensagem')} enviado(a) ao cliente", ok
@@ -494,6 +518,17 @@ def _timeline(session: Session, request: ServiceRequest) -> list[TimelineItem]:
         conditions.append((AuditLog.entidade == "messages") & (AuditLog.entidade_id.in_(related)))
     if call_ids:
         conditions.append((AuditLog.entidade == "llm_calls") & (AuditLog.entidade_id.in_(call_ids)))
+    conversation_id = (
+        session.scalar(select(Message.conversation_id).where(Message.id == request.message_ids[0]))
+        if request.message_ids
+        else None
+    )
+    if conversation_id is not None:  # the automatic menu/questions of the same conversation
+        conditions.append(
+            (AuditLog.entidade == "conversations")
+            & (AuditLog.entidade_id == str(conversation_id))
+            & AuditLog.acao.like("auto_%")
+        )
     entries = session.scalars(
         select(AuditLog)
         .where(AuditLog.tenant_id == request.tenant_id, or_(*conditions))

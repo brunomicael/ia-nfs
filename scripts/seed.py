@@ -16,7 +16,7 @@ audit entry; real client data is pending (CLAUDE.md section 18, item 6).
 import os
 import secrets
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -32,6 +32,9 @@ from modules.clients import service
 from modules.clients.phone import normalize_phone
 from modules.clients.schemas import ClientIn, ContactIn, ProfileIn
 from modules.clients.validation import make_valid_cnpj
+from modules.procuration.schemas import ProcurationIn
+from modules.procuration.service import find_procuration, put_procuration
+from modules.readiness.sources import load_seed_sources
 from modules.sn_rates.schemas import SnRatesIn
 from modules.sn_rates.service import find_rates, upsert_rates
 from scripts.bootstrap_office import bootstrap_office
@@ -94,6 +97,29 @@ def _demo_preview_data(session: Session, gestor: User, client: Client, today: da
         session.flush()
 
 
+# FICTITIOUS procurations to show every readiness state (client index -> kind).
+DEMO_PROCURATIONS = {1: "ativa", 2: "expirada", 3: "pendente"}
+
+
+def _demo_procuration(
+    session: Session, gestor: User, client: Client, kind: str, today: date
+) -> None:
+    if find_procuration(session, client.tenant_id, client.id) is not None:
+        return
+    data = ProcurationIn(
+        servicos=["PGDASD", "DAS", "PARCELAMENTO"] if kind == "ativa" else ["PGDASD"],
+        validade=today + timedelta(days=365) if kind != "expirada" else today - timedelta(days=30),
+        situacao="pendente" if kind == "pendente" else "ativa",
+        verificada_em=None if kind == "pendente" else today,
+        forma_verificacao="manual",
+        observacao="Dado fictício de demonstração",
+    )
+    put_procuration(session, gestor, client.id, data)
+    record(session, tenant_id=client.tenant_id, actor="system", acao="seed_procuracao_ficticia",
+           entidade="client_procurations", entidade_id=client.id,
+           detalhes={"ficticio": True, "situacao": kind})  # fmt: skip
+
+
 def with_demo_defaults(settings: Settings) -> Settings:
     """Fill missing OFFICE_* values with the demo office (dev only)."""
     return settings.model_copy(
@@ -116,6 +142,7 @@ def run(
 ) -> dict[str, int]:
     result = bootstrap_office(session, with_demo_defaults(settings), password)
     tenant, gestor = result.office, result.gestor
+    today_date = today or datetime.now(ZoneInfo("America/Sao_Paulo")).date()
     if not session.scalar(select(User).where(User.email == OPERADOR_EMAIL)):
         session.add(
             User(tenant_id=tenant.id, nome="Operador Demo", email=OPERADOR_EMAIL,
@@ -154,6 +181,9 @@ def run(
                 )  # fmt: skip
         if i == 1:
             _demo_preview_data(session, gestor, client, today)
+        if i in DEMO_PROCURATIONS:
+            _demo_procuration(session, gestor, client, DEMO_PROCURATIONS[i], today_date)
+    load_seed_sources(session, gestor)  # surveyed official sources, all still "to confirm"
     session.flush()
     return {
         "users": len(session.scalars(select(User)).all()),

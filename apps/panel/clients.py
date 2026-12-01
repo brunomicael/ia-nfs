@@ -1,6 +1,7 @@
 """Panel screens for clients, contacts and invoice profiles (gestor only)."""
 
 import uuid
+from datetime import date
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request
@@ -11,11 +12,16 @@ from starlette.responses import Response
 
 from apps.panel.common import render
 from apps.panel.forms import errors_pt
+from core.config import get_settings
 from core.security.deps import current_user, require_gestor, verify_csrf
 from database.models import User
 from database.session import get_session
 from modules.clients import service
 from modules.clients.schemas import ClientIn, ContactIn, ProfileIn
+from modules.procuration import service as procuration
+from modules.procuration.schemas import ProcurationIn
+from modules.readiness import service as readiness
+from modules.readiness.checklist import NOTICE
 from modules.sn_rates import service as sn_rates
 from modules.sn_rates.schemas import ANEXOS, WITH_ISS, SnRatesIn
 
@@ -106,7 +112,11 @@ def _detail(
     contact_errors: dict[str, str] | None = None,
     rates_values: dict[str, Any] | None = None,
     rates_error: str | None = None,
+    proc_values: dict[str, Any] | None = None,
+    proc_errors: dict[str, str] | None = None,
 ) -> Response:
+    today = date.today()
+    proc_row = procuration.find_procuration(db, user.tenant_id, client_id)
     return render(
         request,
         "client_detail.html",
@@ -122,6 +132,13 @@ def _detail(
         with_iss=WITH_ISS,
         rates_values=rates_values or {},
         rates_error=rates_error,
+        proc=procuration.to_out(proc_row, today, get_settings().procuration_stale_days)
+        if proc_row
+        else None,
+        proc_values=proc_values or {},
+        proc_errors=proc_errors or {},
+        readiness=readiness.client_readiness(db, user, client_id, today)[1],
+        readiness_notice=NOTICE,
     )
 
 
@@ -205,6 +222,36 @@ async def save_sn_rates(request: Request, client_id: uuid.UUID, db: Db, user: Ge
     except ValidationError as exc:
         return _detail(request, db, user, client_id, 422, rates_values=values,
                        rates_error=_rates_error(exc))  # fmt: skip
+
+
+def _proc_in(values: dict[str, Any]) -> ProcurationIn:
+    return ProcurationIn(
+        servicos=values.get("servicos", ""),
+        validade=values.get("validade") or None,
+        situacao=values.get("situacao") or "pendente",
+        verificada_em=values.get("verificada_em") or None,
+        forma_verificacao=values.get("forma_verificacao") or "manual",
+        observacao=values.get("observacao") or None,
+    )
+
+
+@router.post("/{client_id}/procuration")
+async def save_procuration(
+    request: Request, client_id: uuid.UUID, db: Db, user: Gestor
+) -> Response:
+    values = await _form(request)
+    try:
+        procuration.put_procuration(db, user, client_id, _proc_in(values))
+        return _redirect(f"/panel/clients/{client_id}#procuracao")
+    except ValidationError as exc:
+        return _detail(request, db, user, client_id, 422, proc_values=values,
+                       proc_errors=errors_pt(exc))  # fmt: skip
+
+
+@router.post("/{client_id}/procuration/delete")
+def remove_procuration(client_id: uuid.UUID, db: Db, user: Gestor) -> Response:
+    procuration.delete_procuration(db, user, client_id)
+    return _redirect(f"/panel/clients/{client_id}#procuracao")
 
 
 @router.post("/{client_id}/sn-rates/{rates_id}/delete")

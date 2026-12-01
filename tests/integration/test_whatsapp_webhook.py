@@ -251,3 +251,12 @@ def test_redis_dedup_cache_is_best_effort_when_redis_is_down() -> None:
     cache = RedisDedupCache("redis://localhost:1/0")
     assert cache.seen("x") is False
     cache.mark("x")  # must not raise
+
+
+def test_interactive_reply_is_stored_with_its_id_and_is_idempotent(wa: Env) -> None:
+    assert wa.post("interactive_list_reply").status_code == 200
+    assert wa.post("interactive_list_reply").status_code == 200  # the Meta redelivers
+    assert wa.count(Message) == 1 and len(wa.queue.enqueued) == 1
+    with Session(wa.engine) as s:
+        message = s.scalars(select(Message)).one()
+    assert message.tipo == "interactive" and message.conteudo == "1"

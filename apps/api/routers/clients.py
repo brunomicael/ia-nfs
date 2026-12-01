@@ -1,11 +1,13 @@
 """JSON API for clients, contacts and invoice profiles (gestor only; CSRF header on writes)."""
 
 import uuid
+from datetime import date
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Response
 from sqlalchemy.orm import Session
 
+from core.config import get_settings
 from core.security.deps import current_user, require_gestor, verify_csrf
 from database.models import User
 from database.session import get_session
@@ -18,6 +20,8 @@ from modules.clients.schemas import (
     ProfileIn,
     ProfileOut,
 )
+from modules.procuration import service as procuration
+from modules.procuration.schemas import ProcurationIn, ProcurationOut
 from modules.sn_rates import service as sn_rates
 from modules.sn_rates.schemas import SnRatesIn, SnRatesOut
 
@@ -119,4 +123,32 @@ def put_sn_rates(
 @router.delete("/clients/{client_id}/sn-rates/{rates_id}", status_code=204)
 def delete_sn_rates(client_id: uuid.UUID, rates_id: uuid.UUID, db: Db, user: Gestor) -> Response:
     sn_rates.delete_rates(db, user, client_id, rates_id)
+    return Response(status_code=204)
+
+
+# ---- e-CAC procuration (readiness data; no fiscal flow reads it) --------------------------
+
+
+def _procuration_out(row: Any) -> ProcurationOut:
+    return procuration.to_out(row, date.today(), get_settings().procuration_stale_days)
+
+
+@router.get("/clients/{client_id}/procuration", response_model=ProcurationOut)
+def get_procuration(client_id: uuid.UUID, db: Db, user: Gestor) -> Any:
+    return _procuration_out(procuration.get_procuration(db, user, client_id))
+
+
+@router.put("/clients/{client_id}/procuration", response_model=ProcurationOut)
+def put_procuration(
+    client_id: uuid.UUID, data: ProcurationIn, db: Db, user: Gestor, response: Response
+) -> Any:
+    """Create or replace the procuration (201 when created, 200 when replaced)."""
+    row, created = procuration.put_procuration(db, user, client_id, data)
+    response.status_code = 201 if created else 200
+    return _procuration_out(row)
+
+
+@router.delete("/clients/{client_id}/procuration", status_code=204)
+def delete_procuration(client_id: uuid.UUID, db: Db, user: Gestor) -> Response:
+    procuration.delete_procuration(db, user, client_id)
     return Response(status_code=204)

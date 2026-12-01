@@ -79,3 +79,19 @@ def test_seed_fills_fictitious_preview_data_for_the_first_client(session: Sessio
         len(session.scalars(select(AuditLog).where(AuditLog.acao == "seed_dados_ficticios")).all())
         == 1
     )
+
+
+def test_seed_procurations_and_sources_are_idempotent_and_varied(session: Session) -> None:
+    from datetime import date
+
+    from database.models import ClientProcuration, OfficialSourceCheck
+    from modules.procuration.service import effective_situacao
+
+    run(session, "pw", settings=SETTINGS)
+    run(session, "pw", settings=SETTINGS)
+    rows = session.scalars(select(ClientProcuration)).all()
+    assert len(rows) == 3
+    states = sorted(effective_situacao(r, date.today()) for r in rows)
+    assert states == ["ativa", "expirada", "pendente"]
+    sources = session.scalars(select(OfficialSourceCheck)).all()
+    assert len(sources) == 4 and all(r.verificado_em is None for r in sources)

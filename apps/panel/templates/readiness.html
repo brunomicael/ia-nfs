@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Prontidão{% endblock %}
+{% block content %}
+<h1>Prontidão fiscal dos clientes</h1>
+<p class="muted">{{ notice }} Informativo: não bloqueia emissão, aprovação nem envio.</p>
+<div class="card">
+  <table>
+    <thead><tr><th>Cliente</th>{% for code, title in phases %}<th>{{ title }}</th>{% endfor %}</tr></thead>
+    <tbody>
+    {% for client, fases in rows %}
+      <tr><td><a href="/panel/clients/{{ client.id }}#prontidao">{{ client.razao_social }}</a></td>
+        {% for f in fases %}<td>{% if f.pronto %}✓ completo{% else %}✗ {{ f.faltando }} faltando{% endif %}</td>{% endfor %}</tr>
+    {% else %}<tr><td colspan="{{ phases | length + 1 }}" class="muted">Nenhum cliente ativo.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="card" id="fontes">
+  <h2>Fontes oficiais</h2>
+  <p class="muted">Leiaute, notas técnicas e documentação de serviços. Uma fonte só conta depois que um gestor a confirma (leu a versão vigente); a confirmação vale por 180 dias.</p>
+  {% if sources %}
+  <table><thead><tr><th>Assunto</th><th>Fonte</th><th>Versão</th><th>Situação</th><th></th></tr></thead><tbody>
+  {% for s in sources %}
+    <tr><td>{{ s.assunto }}</td><td><a href="{{ s.url }}" rel="noopener noreferrer" target="_blank">{{ s.observacao or s.url }}</a></td><td>{{ s.versao or "—" }}</td>
+      <td>{% if s.verificado_em %}confirmada em {{ s.verificado_em.strftime("%d/%m/%Y") }}{% else %}<span class="tag">a confirmar</span>{% endif %}</td>
+      <td><form method="post" action="/panel/readiness/sources/{{ s.id }}/confirm" style="display:inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit" class="secondary">Confirmar que li</button></form></td></tr>
+  {% endfor %}</tbody></table>
+  {% else %}<p class="muted">Nenhuma fonte registrada.</p>{% endif %}
+  <form method="post" action="/panel/readiness/sources/load-initial" style="margin:.5rem 0">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit" class="secondary">Carregar fontes do levantamento inicial (a confirmar)</button></form>
+  <form method="post" action="/panel/readiness/sources">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% if errors %}<div class="errors">{% for f, m in errors.items() %}{{ f }}: {{ m }}<br>{% endfor %}</div>{% endif %}
+    <div class="grid2">
+      <div><label for="assunto">Assunto</label><input id="assunto" name="assunto" value="{{ values.get('assunto', '') }}" placeholder="leiaute_ibs_cbs" required></div>
+      <div><label for="url">URL (https)</label><input id="url" name="url" value="{{ values.get('url', '') }}" required></div>
+      <div><label for="versao">Versão</label><input id="versao" name="versao" value="{{ values.get('versao', '') }}"></div>
+      <div><label for="data_publicacao">Publicação</label><input id="data_publicacao" name="data_publicacao" type="date" value="{{ values.get('data_publicacao', '') }}"></div>
+    </div>
+    <label for="observacao">Observação</label><input id="observacao" name="observacao" value="{{ values.get('observacao', '') }}">
+    <p><button type="submit">Registrar fonte</button></p>
+  </form>
+</div>
+{% endblock %}

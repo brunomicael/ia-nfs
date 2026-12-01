@@ -7,7 +7,7 @@ FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "whatsapp"
 NAMES = [
     "text_message", "multi_messages", "image_message", "document_message", "audio_message",
     "reaction_message", "status_sent", "status_delivered", "status_read", "status_failed",
-    "text_no_ninth_digit", "unknown_sender",
+    "text_no_ninth_digit", "unknown_sender", "interactive_list_reply", "interactive_button_reply",
 ]  # fmt: skip
 
 

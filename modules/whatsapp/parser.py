@@ -45,6 +45,16 @@ def to_e164(wa_id: object) -> str | None:
     return candidate if E164.match(candidate) else None
 
 
+def _interactive_id(raw: dict[str, Any]) -> str | None:
+    """Identifier chosen in a list or button reply (``interactive.*_reply.id``)."""
+    interactive = raw.get("interactive")
+    if not isinstance(interactive, dict):
+        return None
+    reply = interactive.get(str(interactive.get("type")))
+    chosen = reply.get("id") if isinstance(reply, dict) else None
+    return chosen if isinstance(chosen, str) and chosen else None
+
+
 def _timestamp(value: object) -> datetime | None:
     try:
         return datetime.fromtimestamp(int(str(value)), tz=UTC)
@@ -78,6 +88,8 @@ def parse_payload(data: object) -> ParsedEvents:
                 if not msg_id or not mtype or phone is None or mtype in IGNORED_TYPES:
                     continue
                 body = raw.get("text", {}).get("body") if mtype == "text" else None
+                if mtype == "interactive":
+                    body = _interactive_id(raw)  # the chosen option id, e.g. "1"
                 messages.append(
                     InboundMessage(
                         wa_message_id=str(msg_id),

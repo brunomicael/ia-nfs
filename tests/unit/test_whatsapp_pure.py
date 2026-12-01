@@ -124,3 +124,18 @@ def test_to_e164() -> None:
 )
 def test_phone_variants(number: str, expected: list[str]) -> None:
     assert phone_variants(number) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"), [("interactive_list_reply", "1"), ("interactive_button_reply", "7")]
+)
+def test_interactive_reply_is_read_as_the_chosen_id(name: str, expected: str) -> None:
+    [msg] = parse_payload(load(name)).messages
+    assert msg.type == "interactive" and msg.text == expected
+
+
+def test_interactive_without_an_id_keeps_no_text() -> None:
+    data = load("interactive_list_reply")
+    data["entry"][0]["changes"][0]["value"]["messages"][0]["interactive"] = {"type": "nfm_reply"}  # type: ignore[index]
+    [msg] = parse_payload(data).messages
+    assert msg.type == "interactive" and msg.text is None

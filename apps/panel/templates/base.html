@@ -12,7 +12,7 @@
     <strong>Contábil AI</strong>{% if office_name %} <span class="muted">· {{ office_name }}</span>{% endif %}
     {% if user %}
       <a href="/panel/queue">Fila</a>
-      {% if user.papel == "gestor" %}<a href="/panel/clients">Clientes</a> <a href="/panel/settings/ai">Inteligência artificial</a>{% endif %}
+      {% if user.papel == "gestor" %}<a href="/panel/clients">Clientes</a> <a href="/panel/readiness/">Prontidão</a> <a href="/panel/settings/ai">Inteligência artificial</a> <a href="/panel/settings/auto-replies">Menu automático</a>{% endif %}
       <span class="spacer"></span>
       <span class="muted">{{ user.nome }} ({{ user.papel }})</span>
       <form method="post" action="/panel/logout" style="margin:0">

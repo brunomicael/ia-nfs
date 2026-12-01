@@ -101,4 +101,53 @@
     <p><button type="submit">Salvar alíquotas da competência</button></p>
   </form>
 </div>
+
+<div class="card" id="procuracao">
+  <h2>Procuração e-CAC <span class="muted">· usada só na prontidão das fases de declaração e guias</span></h2>
+  <p class="muted">Registre a procuração que o cliente outorgou ao escritório. Não informe certificado, senha nem token. {{ "O registro é manual, sem consulta oficial." }}</p>
+  {% if proc %}
+  <p>Situação: <strong>{{ proc.situacao_efetiva }}</strong>{% if proc.situacao_efetiva != proc.situacao %} <span class="muted">(gravada como {{ proc.situacao }}; validade vencida)</span>{% endif %}
+    · Verificação: {{ "manual" if proc.forma_verificacao == "manual" else "consulta oficial" }}{% if proc.verificada_em %} em {{ proc.verificada_em.strftime("%d/%m/%Y") }}{% endif %}
+    {% if proc.desatualizada %}<span class="tag">verificação desatualizada</span>{% endif %}<br>
+    Serviços: {{ proc.servicos | join(", ") or "—" }}{% if proc.validade %} · Validade: {{ proc.validade.strftime("%d/%m/%Y") }}{% endif %}</p>
+  <form method="post" action="/panel/clients/{{ client.id }}/procuration/delete" style="display:inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit" class="secondary">Remover procuração</button></form>
+  {% else %}<p class="muted">Nenhuma procuração cadastrada.</p>{% endif %}
+  <form method="post" action="/panel/clients/{{ client.id }}/procuration">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% if proc_errors %}<div class="errors">{% for f, m in proc_errors.items() %}{{ m }}<br>{% endfor %}</div>{% endif %}
+    {% set pv = proc_values or {} %}
+    <div class="grid2">
+      <div><label for="servicos">Serviços outorgados (separados por vírgula)</label>
+        <input id="servicos" name="servicos" value="{{ pv.get('servicos', proc.servicos | join(', ') if proc else '') }}" placeholder="PGDASD, DAS, PARCELAMENTO"></div>
+      <div><label for="p_validade">Validade</label>
+        <input id="p_validade" name="validade" type="date" value="{{ pv.get('validade', proc.validade.isoformat() if proc and proc.validade else '') }}"></div>
+      <div><label for="p_situacao">Situação</label>
+        <select id="p_situacao" name="situacao">
+        {% for o in ["pendente", "ativa", "revogada", "expirada"] %}<option value="{{ o }}" {% if pv.get('situacao', proc.situacao if proc else 'pendente') == o %}selected{% endif %}>{{ o }}</option>{% endfor %}
+        </select></div>
+      <div><label for="p_verificada">Verificada em</label>
+        <input id="p_verificada" name="verificada_em" type="date" value="{{ pv.get('verificada_em', proc.verificada_em.isoformat() if proc and proc.verificada_em else '') }}"></div>
+      <div><label for="p_forma">Forma de verificação</label>
+        <select id="p_forma" name="forma_verificacao">
+          <option value="manual" selected>manual</option>
+          <option value="consulta_oficial" {% if pv.get('forma_verificacao', proc.forma_verificacao if proc else '') == 'consulta_oficial' %}selected{% endif %}>consulta oficial</option>
+        </select></div>
+    </div>
+    <label for="p_obs">Observação</label>
+    <input id="p_obs" name="observacao" value="{{ pv.get('observacao', proc.observacao or '' if proc else '') }}">
+    <p><button type="submit">Salvar procuração</button></p>
+  </form>
+</div>
+
+<div class="card" id="prontidao">
+  <h2>Prontidão por fase</h2>
+  <p class="muted">{{ readiness_notice }} Informativo: não bloqueia emissão, aprovação nem envio.</p>
+  {% for fase in readiness %}
+  <details {% if not fase.pronto %}open{% endif %}>
+    <summary><strong>{{ fase.titulo }}</strong> — {% if fase.pronto %}completo{% else %}{{ fase.faltando }} item(ns) faltando{% endif %}</summary>
+    <ul>{% for c in fase.criterios %}<li>{{ "✓" if c.status == "ok" else "✗" }} {{ c.descricao }}{% if c.motivo %} <span class="muted">— {{ c.motivo }}</span>{% endif %}</li>{% endfor %}</ul>
+  </details>
+  {% endfor %}
+</div>
 {% endblock %}

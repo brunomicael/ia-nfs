@@ -2,6 +2,8 @@
 
 Especificação completa em [`CLAUDE.md`](CLAUDE.md). Mudanças planejadas com OpenSpec em `openspec/`.
 
+**Estado:** MVP completo no código (etapas 1 a 10) e a prontidão fiscal por cliente (procuração e-CAC + checklist por fase) arquivada em 2026-12-01. A mudança ativa `openspec/changes/pos-mvp-escopo-ampliado` é só um plano (RTC Regime Regular, IBS/CBS na DPS, produção, PGDAS-D e guias/parcelamentos): nada dela está implementado e esses itens seguem fora do escopo. Multi-tenant, billing e onboarding foram retirados do plano.
+
 ## Setup local
 
 Requisitos: Python 3.12, [uv](https://docs.astral.sh/uv/), Docker.
@@ -321,6 +323,45 @@ exibida uma única vez (vale só para usuários recém-criados).
   `/clients`, `/clients/{id}/contacts`, `/clients/{id}/invoice-profiles`.
 - Cadastros são exclusivos do `gestor`; `operador` recebe 403. Sem sessão: 401 (API) ou redirecionamento ao login (painel).
 
+## Prontidão fiscal por cliente
+
+Cadastro de apoio às fases seguintes (RTC Regime Regular, IBS/CBS na DPS, produção, PGDAS-D, guias):
+**só informativo**, não bloqueia emissão, aprovação nem envio.
+
+- **Procuração e-CAC** (gestor): na tela do cliente ou em `PUT /clients/{id}/procuration`. Registre serviços,
+  validade, situação e como foi verificada (`manual` ou `consulta_oficial`). Não informe certificado, senha
+  nem token. Validade vencida aparece como `expirada`; `pendente` nunca conta como utilizável; verificação
+  com mais de `PROCURATION_STALE_DAYS` (90) dias gera alerta.
+- **Prontidão por fase**: seção no detalhe do cliente e matriz em `/panel/readiness/` (também
+  `GET /readiness`). Calculada a cada consulta a partir do que está cadastrado.
+- **Fontes oficiais**: na mesma página, "Carregar fontes do levantamento inicial" cria as fontes como
+  *a confirmar*. Um gestor confirma ("Confirmar que li") depois de abrir a documentação vigente; a
+  confirmação vale 180 dias e é exigida pelos critérios de leiaute IBS/CBS e Integra Contador.
+- Em dev, `scripts.seed` cria procurações fictícias (ativa, expirada, pendente) e as fontes a confirmar.
+- Pendente: conferir o layout da seção no painel e preencher os dados reais dos clientes do piloto, usando a matriz como guia.
+
+## Menu automático e coleta guiada
+
+Exceção **delimitada** à regra de que nada vai ao cliente sem o gestor. **Desligado por padrão.**
+
+- **O que faz:** se um contato autorizado de cliente ativo manda *só* uma saudação ("oi", "bom dia",
+  "menu"…), recebe um menu numerado. Ao escolher **1 (emitir nota)**, o sistema pergunta valor, serviço
+  (entre os perfis do próprio cliente), tomador (opcional) e competência, e entrega ao gestor a
+  solicitação já em `awaiting_review`, com DPS e prévia. As outras opções ("com o contador") recebem uma
+  confirmação fixa e vão à fila como `needs_human`. Quem escreve um pedido com conteúdo ("Bom dia,
+  preciso de uma nota…") não recebe menu: segue direto para a IA, como antes.
+- **O que nunca faz:** enviar valor, documento, status ou dado fiscal; usar texto gerado pela IA;
+  responder a número desconhecido, contato sem permissão ou cliente inativo; enviar PDF ou template
+  automaticamente. Notas, DANFSe e qualquer entregável só saem por clique do gestor (`approve_send`).
+- **Para ligar:** (1) o responsável aprova o texto em `modules/intake_flow/catalog.py`;
+  (2) `AUTO_REPLIES_ENABLED=true` no `.env` e reinício de `api` e `worker`; (3) painel → **Menu
+  automático** → habilitar o escritório. Qualquer uma das duas chaves desligada = comportamento antigo.
+- **Limites:** 1 menu por conversa a cada 6 h; 10 mensagens automáticas por conversa por hora (excesso
+  vira `needs_human`); o fluxo expira em 30 min sem enviar nada; no máximo 2 reperguntas por campo.
+- **Rastreio:** cada mensagem automática aparece na linha do tempo da solicitação com autor "Sistema".
+- **Teste real (pendente):** siga o checklist em [`docs/checklist-teste-menu-automatico.md`](docs/checklist-teste-menu-automatico.md)
+  (apoio: `RUN_AUTO_MENU=1 uv run python -m tests.manual.auto_menu`). Só depois disso o menu deve ser ligado em produção.
+
 ## Envio ao cliente (etapa 9)
 
 - **Único caminho de saída.** Só `modules/delivery/service.py::send_to_client` chama a API de envio do
@@ -351,6 +392,8 @@ Veja `.env.example`. Pontos importantes:
 - `DATABASE_URL` é obrigatória; a aplicação não inicia sem ela.
 - `SESSION_SECRET` assina o cookie de sessão; obrigatório fora de `APP_ENV=dev` (em dev é gerado a cada início).
 - `NFSE_BASE_URL`, `CERTS_DIR` e `STORAGE_DIR` (etapa 7): ver a seção de emissão.
+- `AUTO_REPLIES_ENABLED` (padrão `false`): chave geral do menu automático (ver "Menu automático e coleta guiada").
+- `PROCURATION_STALE_DAYS` (padrão 90): idade máxima da verificação da procuração e-CAC antes do alerta de "desatualizada" (ver "Prontidão fiscal por cliente").
 - `RTC_SIMPLES_URL` e `RTC_TIMEOUT_SECONDS` (etapa 6b): no Compose o padrão é `http://rtc-simples:8082`;
   vazia fora dele, a prévia CBS/IBS fica "indisponível" e nada mais muda.
 - `DANFSE_URL` e `DANFSE_TIMEOUT_SECONDS` (etapa 8): no Compose o padrão é `http://danfse:8080`;
@@ -378,6 +421,8 @@ uv run alembic revision --autogenerate -m "descricao"
 uv run alembic upgrade head
 uv run alembic downgrade base             # apenas em desenvolvimento
 ```
+
+Migrações atuais: `0001` a `0008` (a `0007` cria `client_procurations` e `official_source_checks`; a `0008`, `conversation_flows` e `tenant_settings.auto_replies_enabled`).
 
 ## Convenções
 

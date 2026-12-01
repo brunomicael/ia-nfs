@@ -160,3 +160,10 @@ def test_production_or_malformed_nfse_base_url_is_refused(url: str) -> None:
 )
 def test_restricted_empty_or_local_nfse_base_url_is_accepted(url: str, expected: str) -> None:
     assert make(database_url=DB, nfse_base_url=url).nfse_base_url == expected
+
+
+def test_auto_replies_are_off_by_default() -> None:
+    from core.config import Settings
+
+    settings = Settings(_env_file=None, database_url="postgresql+psycopg://u:p@h/d")
+    assert settings.auto_replies_enabled is False

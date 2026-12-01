@@ -12,12 +12,14 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -51,6 +53,7 @@ class TenantSettings(StandardColumns, Base):
     llm_confidence_threshold: Mapped[Decimal] = mapped_column(
         Numeric(3, 2), default=Decimal("0.80")
     )
+    auto_replies_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class User(StandardColumns, Base):
@@ -150,12 +153,76 @@ class ClientCredential(StandardColumns, Base):
     ativo: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
+PROCURATION_SITUACOES = ("pendente", "ativa", "revogada", "expirada")
+PROCURATION_VERIFICACOES = ("manual", "consulta_oficial")
+
+
+class ClientProcuration(StandardColumns, Base):
+    """e-CAC power of attorney granted by a client to the office. Holds no secret."""
+
+    __tablename__ = "client_procurations"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "client_id", name="uq_client_procurations_client"),
+        check_in("situacao", PROCURATION_SITUACOES, "ck_client_procurations_situacao"),
+        check_in(
+            "forma_verificacao", PROCURATION_VERIFICACOES, "ck_client_procurations_verificacao"
+        ),
+    )
+    client_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("clients.id"), index=True)
+    servicos: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    validade: Mapped[date | None] = mapped_column(Date)
+    situacao: Mapped[str] = mapped_column(String(20), default="pendente")
+    verificada_em: Mapped[date | None] = mapped_column(Date)
+    forma_verificacao: Mapped[str] = mapped_column(String(20), default="manual")
+    observacao: Mapped[str | None] = mapped_column(Text)
+
+
+class OfficialSourceCheck(StandardColumns, Base):
+    """A human-verified official source (layout, technical note, API docs) and its version."""
+
+    __tablename__ = "official_source_checks"
+    assunto: Mapped[str] = mapped_column(String(80), index=True)
+    url: Mapped[str] = mapped_column(String(500))
+    versao: Mapped[str | None] = mapped_column(String(80))
+    data_publicacao: Mapped[date | None] = mapped_column(Date)
+    verificado_em: Mapped[date | None] = mapped_column(Date)  # None = still to confirm
+    verificado_por: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    observacao: Mapped[str | None] = mapped_column(Text)
+
+
 class Conversation(StandardColumns, Base):
     __tablename__ = "conversations"
     __table_args__ = (CheckConstraint(f"telefone ~ '{E164}'", name="ck_conversations_e164"),)
     client_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("clients.id"), index=True)
     telefone: Mapped[str] = mapped_column(String(16), index=True)
     ultima_mensagem_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+FLOW_SITUACOES = ("ativo", "concluido", "expirado", "cancelado")
+
+
+class ConversationFlow(StandardColumns, Base):
+    """State of a guided intake started from the automatic menu (one active per conversation)."""
+
+    __tablename__ = "conversation_flows"
+    __table_args__ = (
+        check_in("situacao", FLOW_SITUACOES, "ck_conversation_flows_situacao"),
+        Index(
+            "uq_conversation_flows_ativo",
+            "conversation_id",
+            unique=True,
+            postgresql_where=text("situacao = 'ativo'"),
+        ),
+    )
+    conversation_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("conversations.id"), index=True)
+    client_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("clients.id"), index=True)
+    intencao: Mapped[str | None] = mapped_column(String(40))  # None while the menu is open
+    etapa: Mapped[str] = mapped_column(String(40), default="escolha")
+    coletado: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    tentativas: Mapped[int] = mapped_column(Integer, default=0)
+    lembrete_enviado: Mapped[bool] = mapped_column(Boolean, default=False)
+    expira_em: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    situacao: Mapped[str] = mapped_column(String(20), default="ativo")
 
 
 class Message(StandardColumns, Base):
