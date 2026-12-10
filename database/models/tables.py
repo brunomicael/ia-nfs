@@ -281,6 +281,7 @@ class AiRollout(StandardColumns, Base):
     max_error_rate: Mapped[Decimal] = mapped_column(Numeric(5, 4), default=Decimal("0.0500"))
     min_sample: Mapped[int] = mapped_column(Integer, default=20)
     estado: Mapped[str] = mapped_column(String(20), default="ativo")
+    iniciado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # last (re)start
     revertido_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     motivo_reversao: Mapped[str | None] = mapped_column(Text)
 

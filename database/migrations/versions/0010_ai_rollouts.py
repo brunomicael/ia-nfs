@@ -25,6 +25,7 @@ def upgrade() -> None:
         sa.Column("max_error_rate", sa.Numeric(5, 4), nullable=False),
         sa.Column("min_sample", sa.Integer(), nullable=False),
         sa.Column("estado", sa.String(length=20), nullable=False),
+        sa.Column("iniciado_em", sa.DateTime(timezone=True), nullable=True),
         sa.Column("revertido_em", sa.DateTime(timezone=True), nullable=True),
         sa.Column("motivo_reversao", sa.Text(), nullable=True),
         sa.Column("id", sa.UUID(), nullable=False),

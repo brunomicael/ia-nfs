@@ -8,6 +8,7 @@ versions (CLAUDE.md rules 4, 5 and 9). Raising the candidate's weight is always 
 import logging
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -16,7 +17,8 @@ from sqlalchemy.orm import Session
 from core.ai.canary import CANDIDATE, STABLE, AiVersion, pick_arm
 from core.ai.prompts import PROMPT_VERSION, PROMPTS
 from core.audit import record
-from database.models import AiRollout
+from core.config import get_settings
+from database.models import AiRollout, TenantSettings
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +32,14 @@ class Resolved:
     arm: str  # "stable" | "candidate"
     version: AiVersion
     rollout_id: uuid.UUID | None
+
+
+def default_model_for(session: Session, tenant_id: uuid.UUID) -> str:
+    """The office's primary model, or the system default when none was chosen."""
+    chosen = session.scalar(
+        select(TenantSettings.llm_model_primary).where(TenantSettings.tenant_id == tenant_id)
+    )
+    return chosen or get_settings().llm_model_primary_default
 
 
 def get_rollout(session: Session, tenant_id: uuid.UUID) -> AiRollout | None:
@@ -106,6 +116,7 @@ def start_canary(
     row.max_error_rate = max_error_rate
     row.min_sample = min_sample
     row.estado = "ativo"
+    row.iniciado_em = datetime.now(UTC)  # the error-rate window starts here
     row.revertido_em = None
     row.motivo_reversao = None
     session.flush()

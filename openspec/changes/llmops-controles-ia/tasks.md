@@ -39,7 +39,7 @@
 
 ## 6. A6 — Rollback automático
 
-- [ ] 6.1 Job periódico de taxa de erro da candidata com amostra mínima e limite configuráveis
-- [ ] 6.2 Ao exceder: peso 0% e auditoria `canary_rollback` (versão, taxa, limite); peso só sobe por ação explícita
-- [ ] 6.3 Teste com candidata degradada simulada (via injetor) confirmando retorno a 0% e registro
-- [ ] 6.4 Atualizar CLAUDE.md (seções 6, 8, 14) e rodar `scripts/check.sh`
+- [x] 6.1 Verificação da taxa de erro da candidata (após cada solicitação da candidata; também sob demanda por job e script, pois o worker não tem agendador) com amostra mínima e limite configuráveis
+- [x] 6.2 Ao exceder: peso 0% e auditoria `canary_rollback` (versão, taxa, limite); peso só sobe por ação explícita
+- [x] 6.3 Teste com candidata degradada simulada (via injetor) confirmando retorno a 0% e registro
+- [x] 6.4 Atualizar CLAUDE.md (seções 6, 8, 14) e rodar `scripts/check.sh`

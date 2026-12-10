@@ -19,6 +19,7 @@ from core.tenancy import get_office
 from database.models import TenantSettings
 from database.session import make_engine, make_session_factory
 from modules.ai_settings.costs import version_report
+from modules.ai_settings.rollback import check_canary
 from modules.ai_settings.rollout import (
     RolloutError,
     candidate_version,
@@ -35,6 +36,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status")
+    sub.add_parser("verificar", help="reverte a candidata se a taxa de erro passou do limite")
     start = sub.add_parser("start")
     start.add_argument("--prompt", help="versão de prompt candidata")
     start.add_argument("--model", help="modelo candidato")
@@ -59,6 +61,9 @@ def main(argv: list[str] | None = None) -> int:
                     max_error_rate=args.limite_erro, min_sample=args.amostra_minima,
                     default_model=default_model,
                 )  # fmt: skip
+            elif args.cmd == "verificar":
+                check = check_canary(session, office.id)
+                print(f"Verificação: {check.outcome} ({check.errors}/{check.calls} erros)")
             elif args.cmd == "peso":
                 set_weight(session, office.id, actor=ACTOR, weight_bp=args.pontos_base)
             session.commit()

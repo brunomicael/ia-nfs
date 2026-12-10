@@ -16,6 +16,7 @@ from core.security.credentials import CredentialStore, make_credential_store
 from core.workflow.states import AWAITING_REVIEW, RECEIVED
 from database.models import Client, ClientContact, Conversation, ServiceRequest
 from database.session import make_engine, make_session_factory
+from modules.ai_settings.rollback import check_all
 from modules.danfse.client import DanfseClient
 from modules.danfse.generation import DanfseContext
 from modules.danfse.generation import generate_danfse as danfse_generation
@@ -233,3 +234,13 @@ def compute_rtc_preview(request_id: str, draft_versao: int) -> str:
         outcome = rtc_preview(session, uuid.UUID(request_id), int(draft_versao), context)
         session.commit()
     return outcome
+
+
+def check_canary() -> list[str]:
+    """Roll back every AI canary whose candidate is over its error limit (on demand or by cron)."""
+    settings = get_settings()
+    factory = _factory(settings.database_url.get_secret_value())
+    with factory() as session:
+        results = [c.outcome for c in check_all(session)]
+        session.commit()
+        return results

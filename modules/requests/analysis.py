@@ -21,6 +21,7 @@ from core.ai.breaker import (
     RedisBreakerStore,
 )
 from core.ai.calls import API, AUTH, CIRCUIT, AiConfig, run_extraction
+from core.ai.canary import CANDIDATE
 from core.ai.prompts import build_user_prompt, get_prompt
 from core.ai.provider import ProviderFactory
 from core.ai.tools import ToolRouter
@@ -35,6 +36,7 @@ from database.models import (
     ServiceRequest,
     TenantSettings,
 )
+from modules.ai_settings.rollback import check_canary
 from modules.ai_settings.rollout import resolve_version
 from modules.ai_settings.usage import cap_reached
 from modules.requests.amounts import parse_brl_amounts
@@ -180,10 +182,8 @@ def analyze_request(
     )
 
     # Canary: the same request always gets the same version; only prompt and model change.
-    resolved = resolve_version(
-        session, tenant_id, request.id,
-        default_model=tenant_settings.llm_model_primary or settings.llm_model_primary_default,
-    )  # fmt: skip
+    default_model = tenant_settings.llm_model_primary or settings.llm_model_primary_default
+    resolved = resolve_version(session, tenant_id, request.id, default_model=default_model)
     config = AiConfig(
         primary_model=resolved.version.model,
         fallback_model=tenant_settings.llm_model_fallback or settings.llm_model_fallback_default,
@@ -208,6 +208,11 @@ def analyze_request(
     )
     if breaker is not None:
         _audit_breaker(session, tenant_id, breaker)
+    if resolved.arm == CANDIDATE:  # cut a degraded candidate off right away
+        try:
+            check_canary(session, tenant_id, default_model=default_model)
+        except Exception:  # the canary check must never block the request
+            logger.exception("canary check failed")
     if outcome.extraction is None:
         alert = outcome.failure_kind in (AUTH, API, CIRCUIT)
         return _flag(

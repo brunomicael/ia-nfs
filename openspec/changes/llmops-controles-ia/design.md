@@ -22,7 +22,7 @@ Estado atual observado: `core/ai/provider.py` define o protocolo `LLMProvider` (
 5. **Breaker em memória por processo, com estado em Redis?** Decisão: Redis (já existe) para o worker RQ com vários processos compartilharem o estado; relógio injetável para testes. O wrapper devolve status `CIRCUIT_OPEN`, que `run_extraction` converte em falha `api` sem registrar chamada; `analysis.py` mapeia para `needs_human` "IA temporariamente indisponível". Só `TRANSIENT` conta.
 6. **Golden set** reutiliza `cases.json`, acrescenta `expected` por campo; `avaliar_golden.py` recebe o provider (fake por padrão, real só com flag) e sai com código ≠ 0 no gate. CI: GitHub Actions com Postgres/Redis de serviço rodando `scripts/check.sh` + gate.
 7. **Canary:** `sha256(request_id)` → inteiro → bucket 0–9999; candidata se bucket < peso×100. Peso e versões em `tenant_settings`? Decisão: tabela `ai_rollouts` pequena (versão estável, candidata, peso, limites, estado) para o rollback poder gravar o peso 0 de forma auditável. Alternativa: variável de ambiente — não permite rollback automático persistente.
-8. **Rollback:** job periódico do RQ calcula a taxa de erro da candidata numa janela com amostra mínima; ao exceder, zera o peso e audita `canary_rollback` (ator `system`).
+8. **Rollback:** o worker não tem agendador periódico, então a checagem roda por evento (logo após cada solicitação servida pela candidata) e também sob demanda (job `check_canary`, `scripts/canary.py verificar`). Ela calcula a taxa de erro da candidata numa janela com amostra mínima; ao exceder, zera o peso e audita `canary_rollback` (ator `system`).
 
 ## Risks / Trade-offs
 

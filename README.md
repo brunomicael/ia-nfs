@@ -419,6 +419,10 @@ Plano em `docs/llmops-controles.md`; mudança OpenSpec `llmops-controles-ia` (em
   candidato em `core/ai/prompts.PROMPTS`, inicie com `start --prompt v2 --peso 500` (5%) e compare erro e
   custo por versão em `status`. Sem canary (ou peso 0) tudo usa a versão estável; só prompt e modelo da
   extração mudam, as regras fiscais e a aprovação do gestor são as mesmas.
+- **Rollback automático (A6):** se a taxa de erro da candidata passar do limite (padrão 5%, amostra
+  mínima 20, últimas 24 h) o peso volta a 0%, o canary fica `revertido` e `ai_canary_rollback` é gravado
+  em `audit_logs`. A checagem roda depois de cada solicitação da candidata; também por
+  `uv run python -m scripts.canary verificar`. Subir de novo exige `start` explícito.
 
 ## Variáveis de ambiente
 

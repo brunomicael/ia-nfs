@@ -90,7 +90,10 @@ Medido por `tests/integration/test_fault_experiment.py` (100 solicitações por 
 
 - **Critério de aceite:** a coluna "Perdidas" fica em zero.
 
-### ⑥ Rollback automático
+### ⑥ Rollback automático — ✅ implementado (A6)
+
+- **Feito:** `modules/ai_settings/rollback.py`. Se a taxa de erro da candidata (últimas 24 h, desde o início do canary, sem erros de chave) passa do limite com a amostra mínima, o peso vai a 0%, o estado vira `revertido` e `ai_canary_rollback` entra em `audit_logs` (versão, taxa observada, limite, chamadas, peso anterior). A checagem roda logo depois de cada solicitação servida pela candidata, e também por `scripts/canary.py verificar` ou pelo job `check_canary`. O worker não tem agendador periódico, por isso a checagem é por evento. Só `start_canary` rearma.
+- **Testado:** limite exato não reverte; amostra pequena não reverte; erros da estável, antigos ou de erro de chave não contam; reversão idempotente; candidata degradada simulada pelo pipeline é cortada logo depois da amostra mínima.
 
 - **Proposta:** se a taxa de erro da versão candidata passar do limite durante o canary, o peso volta a 0% e o evento é gravado em `audit_logs`.
 - **Teste:** simular a candidata degradada e verificar o retorno a 0% e o registro do evento.
