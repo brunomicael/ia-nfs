@@ -385,6 +385,24 @@ Exceção **delimitada** à regra de que nada vai ao cliente sem o gestor. **Des
   `RUN_WHATSAPP_SEND=1 WHATSAPP_PHONE_NUMBER_ID=... WHATSAPP_ACCESS_TOKEN=... WHATSAPP_TEST_TO=+55... uv run python -m tests.manual.send_whatsapp text|document|template`.
   Os formatos de mídia e template da Cloud API ainda não foram confirmados contra a Meta real.
 
+## LLMOps: custo, falhas e controles da IA
+
+Plano em `docs/llmops-controles.md`; mudança OpenSpec `llmops-controles-ia` (em andamento).
+
+- **Custo por tarefa (A1):** `llm_calls` guarda `prompt_version` e `model_id`. O relatório usa
+  `config/pricing.yaml`, que **vem sem preços**: confira a página oficial da Anthropic e preencha antes
+  de usar. Sem preço o custo sai "desconhecido", nunca estimado.
+
+  ```bash
+  uv run python -m scripts.relatorio_custo [--mes AAAA-MM] [--precos arquivo.yaml]
+  ```
+
+  Suba `PROMPT_VERSION` (`core/ai/prompts.py`) a cada mudança de prompt.
+- **Injeção de falhas (A2):** `FAULT_INJECTION_RATE` (0 a 1) e `FAULT_INJECTION_SEED` fazem o worker
+  simular falhas do provedor (429, timeout, saída inválida, recusa, latência). Só vale com `APP_ENV=dev`
+  ou `test`; fora disso a aplicação não inicia. O experimento com 0%, 20% e 50% é
+  `uv run pytest tests/integration/test_fault_experiment.py -s`.
+
 ## Variáveis de ambiente
 
 Veja `.env.example`. Pontos importantes:
@@ -402,6 +420,7 @@ Veja `.env.example`. Pontos importantes:
   `WHATSAPP_API_VERSION` e `WHATSAPP_SEND_TIMEOUT_SECONDS` (etapa 9): usados só no envio ao cliente.
 - `NFSE_AMBIENTE` só aceita `producao_restrita`; qualquer outro valor (inclusive `producao`)
   bloqueia a inicialização.
+- `FAULT_INJECTION_RATE` e `FAULT_INJECTION_SEED`: só experimento (padrão 0 = desligado); recusadas fora de dev/test.
 - A chave da Claude API é do escritório e é cadastrada no painel (etapa 4), não no `.env`.
 
 ## Qualidade e testes
