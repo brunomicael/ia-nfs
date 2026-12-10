@@ -1,7 +1,6 @@
 # Controles de LLMOps propostos para o ia-nfs
 
-Proposta de seis controles sobre o que o `ia-nfs` já tem. Nada aqui está implementado:
-é o plano dos exercícios A–D. Os diagramas ficam em `docs/diagramas/llmops/`.
+Proposta de seis controles sobre o que o `ia-nfs` já tem. Estado: **② custo por tarefa (A1) implementado** (mudança `llmops-controles-ia`, grupo 1); os demais são só plano. Os diagramas ficam em `docs/diagramas/llmops/`.
 
 | Arquivo | Mostra |
 |---|---|
@@ -29,7 +28,10 @@ Proposta de seis controles sobre o que o `ia-nfs` já tem. Nada aqui está imple
 - **Métrica:** acurácia por campo, custo por nota, taxa de escalonamento.
 - **Pré-requisito:** o `ia-nfs` ainda não tem workflow de CI (`.github`). Criar junto.
 
-### ② Custo por tarefa
+### ② Custo por tarefa — ✅ implementado (A1)
+
+- **Feito:** migração 0009 (`prompt_version`, `model_id` em `llm_calls`), `core/ai/pricing.py`, `config/pricing.yaml`, `modules/ai_settings/costs.py` e `scripts/relatorio_custo.py`. "Tarefa" = intenção da solicitação.
+- **Pendente:** `config/pricing.yaml` está **sem preços** (conferir na página oficial); enquanto isso o custo sai "desconhecido".
 
 - **Problema:** `llm_calls` guarda tokens, mas não dinheiro, e não agrega por tarefa.
 - **Proposta:** `config/pricing.yaml` com preço por milhão de tokens (entrada e saída) por modelo e data de vigência. Colunas novas em `llm_calls`: `prompt_version`, `model_id`. Consulta `custo_por_request` agrupada por `request_id`, tipo de tarefa e tenant.

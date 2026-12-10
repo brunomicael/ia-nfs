@@ -2,11 +2,11 @@
 
 ## 1. A1 — Custo por tarefa
 
-- [ ] 1.1 Migração 0009: colunas `prompt_version` e `model_id` em `llm_calls` (nulas); atualizar modelo e `log_call`; teste de migração up/down
-- [ ] 1.2 `config/pricing.yaml` com vigências por modelo (valores a conferir na página oficial) e leitor `Decimal`; teste com 1.000 entrada + 500 saída
-- [ ] 1.3 Cálculo de custo por chamada/solicitação, modelo sem preço = desconhecido; testes
-- [ ] 1.4 Relatório por tarefa e tenant (custo médio por nota, p95 de latência, % escalonamento) + `scripts/relatorio_custo.py`; testes de integração
-- [ ] 1.5 Verificar regras 6 e 7: auditoria mantida, nada de segredo em `llm_calls`/relatório
+- [x] 1.1 Migração 0009: colunas `prompt_version` e `model_id` em `llm_calls` (nulas); atualizar modelo e `log_call`; teste de migração up/down
+- [x] 1.2 `config/pricing.yaml` com vigências por modelo (valores a conferir na página oficial) e leitor `Decimal`; teste com 1.000 entrada + 500 saída
+- [x] 1.3 Cálculo de custo por chamada/solicitação, modelo sem preço = desconhecido; testes
+- [x] 1.4 Relatório por tarefa e tenant (custo médio por nota, p95 de latência, % escalonamento) + `scripts/relatorio_custo.py`; testes de integração
+- [x] 1.5 Verificar regras 6 e 7: auditoria mantida, nada de segredo em `llm_calls`/relatório
 
 ## 2. A2 — Injeção de falhas
 

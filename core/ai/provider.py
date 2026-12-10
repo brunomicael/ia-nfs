@@ -31,6 +31,7 @@ class ProviderCall:
     output_tokens: int = 0
     latency_ms: int = 0
     error: str | None = None
+    model_id: str | None = None  # model reported by the API (may differ from the alias asked)
 
 
 @dataclass(frozen=True)
@@ -101,25 +102,28 @@ class AnthropicProvider:
         tin = int(getattr(usage, "input_tokens", 0) or 0)
         tout = int(getattr(usage, "output_tokens", 0) or 0)
         stop = getattr(message, "stop_reason", None)
+        reported = getattr(message, "model", None)
+        model_id = reported if isinstance(reported, str) else None
         if stop == "refusal":
             return ProviderCall(
                 REFUSAL, model, input_tokens=tin, output_tokens=tout,
-                latency_ms=elapsed(), error="recusa do modelo",
+                latency_ms=elapsed(), error="recusa do modelo", model_id=model_id,
             )  # fmt: skip
         if stop == "max_tokens":
             return ProviderCall(
                 MAX_TOKENS, model, input_tokens=tin, output_tokens=tout,
-                latency_ms=elapsed(), error="resposta truncada",
+                latency_ms=elapsed(), error="resposta truncada", model_id=model_id,
             )  # fmt: skip
         parsed = getattr(message, "parsed_output", None)
         if not isinstance(parsed, Extraction):
             return ProviderCall(
                 INVALID_OUTPUT, model, input_tokens=tin, output_tokens=tout,
-                latency_ms=elapsed(), error="sem saída estruturada",
+                latency_ms=elapsed(), error="sem saída estruturada", model_id=model_id,
             )  # fmt: skip
         return ProviderCall(
-            OK, model, extraction=parsed, input_tokens=tin, output_tokens=tout, latency_ms=elapsed()
-        )
+            OK, model, extraction=parsed, input_tokens=tin, output_tokens=tout,
+            latency_ms=elapsed(), model_id=model_id,
+        )  # fmt: skip
 
     def check_key(self, model: str) -> KeyCheck:
         """Free check (no tokens): the key must be accepted and the model must exist."""
@@ -169,7 +173,7 @@ class FakeLLMProvider:
         call = self.script.pop(0) if len(self.script) > 1 else self.script[0]
         return ProviderCall(
             call.status, model, call.extraction, call.input_tokens, call.output_tokens,
-            call.latency_ms, call.error,
+            call.latency_ms, call.error, call.model_id or model,
         )  # fmt: skip
 
     def check_key(self, model: str) -> KeyCheck:

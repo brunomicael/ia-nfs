@@ -232,6 +232,19 @@ def test_downgrade_removes_delivery_columns(empty_db_url: str) -> None:
     engine.dispose()
 
 
+def test_migration_0009_adds_and_removes_llm_call_versions(empty_db_url: str) -> None:
+    cfg = alembic_config(empty_db_url)
+    command.upgrade(cfg, "head")
+    engine = create_engine(empty_db_url)
+    cols = {c["name"]: c for c in inspect(engine).get_columns("llm_calls")}
+    assert cols["prompt_version"]["nullable"] and cols["model_id"]["nullable"]
+    command.downgrade(cfg, "0008")
+    cols_after = {c["name"] for c in inspect(engine).get_columns("llm_calls")}
+    assert "prompt_version" not in cols_after and "model_id" not in cols_after
+    command.upgrade(cfg, "head")  # re-applies cleanly
+    engine.dispose()
+
+
 def test_dps_sequence_is_unique_per_client_and_series(session: Session) -> None:
     from database.models import DpsSequence
 

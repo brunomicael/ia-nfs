@@ -16,7 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from core.ai.calls import API, AUTH, AiConfig, run_extraction
-from core.ai.prompts import SYSTEM_PROMPT, build_user_prompt
+from core.ai.prompts import PROMPT_VERSION, SYSTEM_PROMPT, build_user_prompt
 from core.ai.provider import ProviderFactory
 from core.ai.tools import ToolRouter
 from core.audit import record
@@ -162,6 +162,7 @@ def analyze_request(
         config=config,
         system=SYSTEM_PROMPT,
         user=user_prompt,
+        prompt_version=PROMPT_VERSION,
     )
     if outcome.extraction is None:
         alert = outcome.failure_kind in (AUTH, API)

@@ -44,7 +44,11 @@ class ExtractionOutcome:
 
 
 def log_call(
-    session: Session, tenant_id: uuid.UUID, request_id: uuid.UUID | None, call: ProviderCall
+    session: Session,
+    tenant_id: uuid.UUID,
+    request_id: uuid.UUID | None,
+    call: ProviderCall,
+    prompt_version: str | None = None,
 ) -> LlmCall:
     """One row in ``llm_calls`` and one in ``audit_logs`` (actor ``llm``); never the key or text."""
     row = LlmCall(
@@ -57,6 +61,8 @@ def log_call(
         latencia_ms=call.latency_ms,
         status=call.status,
         erro=call.error,
+        prompt_version=prompt_version,
+        model_id=call.model_id or call.model,
     )
     session.add(row)
     session.flush()
@@ -89,12 +95,13 @@ def run_extraction(
     config: AiConfig,
     system: str,
     user: str,
+    prompt_version: str | None = None,
 ) -> ExtractionOutcome:
     def call_model(model: str, effort: str) -> ProviderCall:
         result = provider.extract(
             model=model, system=system, user=user, effort=effort, max_tokens=config.max_tokens
         )
-        log_call(session, tenant_id, request_id, result)
+        log_call(session, tenant_id, request_id, result, prompt_version)
         return result
 
     first = call_model(config.primary_model, PRIMARY_EFFORT)

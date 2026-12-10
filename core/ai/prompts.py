@@ -5,6 +5,9 @@ from collections.abc import Sequence
 from core.ai.schemas import INTENTS
 from modules.requests.profiles import ProfileRef
 
+# Bump on ANY change to SYSTEM_PROMPT or build_user_prompt: it is stored in every llm_calls row.
+PROMPT_VERSION = "v1"
+
 SYSTEM_PROMPT = f"""\
 Você classifica e extrai dados de mensagens de clientes de um escritório contábil enviadas pelo WhatsApp.
 Você NÃO emite notas, NÃO calcula impostos e NÃO escolhe código de serviço, NBS, alíquota ou retenção:

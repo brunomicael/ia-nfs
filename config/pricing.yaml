@@ -1,0 +1,18 @@
+# Preço da IA por milhão de tokens, por modelo e vigência (ver docs/llmops-controles.md).
+#
+# ATENÇÃO: os preços abaixo NÃO foram preenchidos. Antes de usar o relatório de custo, confira
+# a página oficial de preços da Anthropic e preencha input/output (USD por 1.000.000 de tokens)
+# e `effective_from` (data em que o preço passou a valer). Preço nulo = custo "desconhecido".
+# Para mudar um preço, ACRESCENTE uma nova entrada com nova vigência; não edite as antigas.
+#
+# usd_brl: cotação fixa só para exibir em R$ (nulo = exibe só USD).
+usd_brl: null
+models:
+  claude-haiku-5-5:
+    - effective_from: "2026-01-01"
+      input_usd_per_mtok: null
+      output_usd_per_mtok: null
+  claude-sonnet-5-5:
+    - effective_from: "2026-01-01"
+      input_usd_per_mtok: null
+      output_usd_per_mtok: null

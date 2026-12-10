@@ -269,6 +269,8 @@ class LlmCall(StandardColumns, Base):
     latencia_ms: Mapped[int | None] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(30))
     erro: Mapped[str | None] = mapped_column(Text)
+    prompt_version: Mapped[str | None] = mapped_column(String(40))  # null on rows before 0009
+    model_id: Mapped[str | None] = mapped_column(String(100))  # model the API reports using
 
 
 class NfseDraft(StandardColumns, Base):
