@@ -415,6 +415,11 @@ Plano em `docs/llmops-controles.md`; mudança OpenSpec `llmops-controles-ia` (em
   `RUN_LLM_EVAL=1 ANTHROPIC_API_KEY_DEV=... uv run python -m scripts.avaliar_golden --provider anthropic`
   (custa dinheiro). O CI está em `.github/workflows/ci.yml`.
 
+- **Canary de prompt/modelo (A5):** `uv run python -m scripts.canary status|start|peso`. Registre o prompt
+  candidato em `core/ai/prompts.PROMPTS`, inicie com `start --prompt v2 --peso 500` (5%) e compare erro e
+  custo por versão em `status`. Sem canary (ou peso 0) tudo usa a versão estável; só prompt e modelo da
+  extração mudam, as regras fiscais e a aprovação do gestor são as mesmas.
+
 ## Variáveis de ambiente
 
 Veja `.env.example`. Pontos importantes:

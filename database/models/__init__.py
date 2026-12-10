@@ -1,4 +1,5 @@
 from database.models.tables import (
+    AiRollout,
     Approval,
     AuditLog,
     Client,
@@ -24,6 +25,7 @@ from database.models.tables import (
 )
 
 __all__ = [
+    "AiRollout",
     "Approval",
     "AuditLog",
     "Client",

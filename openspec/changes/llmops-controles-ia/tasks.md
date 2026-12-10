@@ -32,10 +32,10 @@
 
 ## 5. A5 — Canary
 
-- [ ] 5.1 Migração para `ai_rollouts` (estável, candidata, peso, limites, estado)
-- [ ] 5.2 Roteador por hash do `request_id`; testes de determinismo, peso 0% e convergência para 5%
-- [ ] 5.3 Integrar ao pipeline com `prompt_version`/`model_id`; relatório por versão
-- [ ] 5.4 Verificar regras 4 e 9: validações determinísticas idênticas nas duas versões
+- [x] 5.1 Migração para `ai_rollouts` (estável, candidata, peso, limites, estado)
+- [x] 5.2 Roteador por hash do `request_id`; testes de determinismo, peso 0% e convergência para 5%
+- [x] 5.3 Integrar ao pipeline com `prompt_version`/`model_id`; relatório por versão
+- [x] 5.4 Verificar regras 4 e 9: validações determinísticas idênticas nas duas versões
 
 ## 6. A6 — Rollback automático
 

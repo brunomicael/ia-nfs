@@ -164,3 +164,68 @@ def cost_report(
         total_brl=table.to_brl(total_usd),
         unknown_calls=sum(t.unknown_calls for t in tasks),
     )
+
+
+# --- per version (canary) -----------------------------------------------------------------------
+NOT_AN_ERROR = frozenset({"ok", "auth_error"})  # a rejected key says nothing about the version
+
+
+@dataclass(frozen=True)
+class VersionReport:
+    arm: str  # "stable" | "candidate"
+    prompt_version: str
+    models: tuple[str, ...]
+    calls: int
+    errors: int
+    error_rate: Decimal  # errors / calls
+    cost_usd: Decimal
+    unknown_calls: int
+    cost_per_call_usd: Decimal | None  # None when any call has no price
+
+
+def version_report(
+    session: Session,
+    tenant_id: uuid.UUID,
+    table: PriceTable,
+    *,
+    start: datetime | None = None,
+    end: datetime | None = None,
+) -> list[VersionReport]:
+    """Error rate and cost of each canary arm side by side (calls made without a canary are
+    recorded with an arm too: ``stable``)."""
+    stmt = select(LlmCall).where(LlmCall.tenant_id == tenant_id, LlmCall.rollout_arm.is_not(None))
+    if start is not None:
+        stmt = stmt.where(LlmCall.created_at >= start)
+    if end is not None:
+        stmt = stmt.where(LlmCall.created_at < end)
+
+    groups: dict[tuple[str, str], list[LlmCall]] = {}
+    for call in session.scalars(stmt):
+        groups.setdefault((call.rollout_arm or "", call.prompt_version or ""), []).append(call)
+
+    out: list[VersionReport] = []
+    # stable first, then the candidate
+    for (arm, prompt), calls in sorted(
+        groups.items(), key=lambda kv: (kv[0][0] != "stable", kv[0][1])
+    ):
+        costs = [call_cost_usd(table, c) for c in calls]
+        known = [c for c in costs if c is not None]
+        unknown = len(costs) - len(known)
+        errors = sum(1 for c in calls if c.status not in NOT_AN_ERROR)
+        total = sum(known, Decimal(0))
+        out.append(
+            VersionReport(
+                arm=arm,
+                prompt_version=prompt,
+                models=tuple(sorted({c.modelo for c in calls})),
+                calls=len(calls),
+                errors=errors,
+                error_rate=(Decimal(errors) / len(calls)).quantize(Decimal("0.0001")),
+                cost_usd=total,
+                unknown_calls=unknown,
+                cost_per_call_usd=None
+                if unknown
+                else (total / len(calls)).quantize(Decimal("1e-6")),
+            )
+        )
+    return out

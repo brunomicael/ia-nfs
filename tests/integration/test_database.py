@@ -27,7 +27,7 @@ EXPECTED_TABLES = {
     "invoice_profiles", "client_credentials", "conversations", "messages",
     "service_requests", "nfse_drafts", "tax_calculations", "documents", "approvals",
     "audit_logs", "dps_sequences", "nfse_emissions", "sn_aliquotas_efetivas",
-    "client_procurations", "official_source_checks", "conversation_flows",
+    "client_procurations", "official_source_checks", "conversation_flows", "ai_rollouts",
 }  # fmt: skip
 
 

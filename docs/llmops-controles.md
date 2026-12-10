@@ -44,7 +44,12 @@ Proposta de seis controles sobre o que o `ia-nfs` já tem. Estado: **② custo p
 - **Métrica:** custo médio por nota, p95 de latência, % de escalonamentos ao fallback.
 - **Atenção:** conferir os preços na página oficial no momento de preencher o arquivo.
 
-### ③ Canary de prompt e modelo
+### ③ Canary de prompt e modelo — ✅ implementado (A5; o rollback A6 ainda não)
+
+- **Feito:** `core/ai/canary.py` (hash de `request_id` + identidade da candidata; peso em pontos-base, 500 = 5%), tabela `ai_rollouts` (migração 0010, uma por escritório), coluna `llm_calls.rollout_arm`, `modules/ai_settings/rollout.py` (resolver, iniciar, mudar peso, tudo auditado), relatório por versão (`version_report`) e `scripts/canary.py`. O prompt candidato precisa estar registrado em `core.ai.prompts.PROMPTS`.
+- **Desligado por padrão:** sem linha em `ai_rollouts`, ou com peso 0, toda solicitação usa a versão estável. O peso só sobe por ação explícita.
+- **Mesmas regras fiscais nos dois lados:** só o prompt e o modelo da extração mudam; conferência de valor, casamento de perfil, limiar de confiança e aprovação do gestor são idênticos (testado com os dois pesos).
+- **Limites e parâmetros** (limite de erro 5%, amostra mínima 20) são propostas, não medições.
 
 - **Proposta:** roteador que decide por hash do `request_id` entre a versão estável (95%) e a candidata (5%). Hash em vez de sorteio, para o resultado ser reproduzível.
 - **Teste:** a divisão converge para o percentual configurado e a mesma requisição sempre cai no mesmo lado.

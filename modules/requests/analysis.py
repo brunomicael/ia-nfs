@@ -21,7 +21,7 @@ from core.ai.breaker import (
     RedisBreakerStore,
 )
 from core.ai.calls import API, AUTH, CIRCUIT, AiConfig, run_extraction
-from core.ai.prompts import PROMPT_VERSION, SYSTEM_PROMPT, build_user_prompt
+from core.ai.prompts import build_user_prompt, get_prompt
 from core.ai.provider import ProviderFactory
 from core.ai.tools import ToolRouter
 from core.audit import record
@@ -35,6 +35,7 @@ from database.models import (
     ServiceRequest,
     TenantSettings,
 )
+from modules.ai_settings.rollout import resolve_version
 from modules.ai_settings.usage import cap_reached
 from modules.requests.amounts import parse_brl_amounts
 from modules.requests.decision import decide
@@ -178,8 +179,13 @@ def analyze_request(
         [redact_documents(t) for t in raw_texts],
     )
 
+    # Canary: the same request always gets the same version; only prompt and model change.
+    resolved = resolve_version(
+        session, tenant_id, request.id,
+        default_model=tenant_settings.llm_model_primary or settings.llm_model_primary_default,
+    )  # fmt: skip
     config = AiConfig(
-        primary_model=tenant_settings.llm_model_primary or settings.llm_model_primary_default,
+        primary_model=resolved.version.model,
         fallback_model=tenant_settings.llm_model_fallback or settings.llm_model_fallback_default,
         fallback_enabled=tenant_settings.llm_fallback_enabled,
         threshold=float(tenant_settings.llm_confidence_threshold or Decimal("0.80")),
@@ -195,9 +201,10 @@ def analyze_request(
         tenant_id=tenant_id,
         request_id=request.id,
         config=config,
-        system=SYSTEM_PROMPT,
+        system=get_prompt(resolved.version.prompt_version),
         user=user_prompt,
-        prompt_version=PROMPT_VERSION,
+        prompt_version=resolved.version.prompt_version,
+        rollout_arm=resolved.arm,
     )
     if breaker is not None:
         _audit_breaker(session, tenant_id, breaker)
@@ -225,6 +232,11 @@ def analyze_request(
     extracted["parsed_amounts"] = sorted(f"{v:.2f}" for v in parsed_amounts)
     extracted["alerts"] = decision.alerts
     extracted["attempts"] = outcome.attempts
+    extracted["ai_version"] = {
+        "arm": resolved.arm,
+        "prompt_version": resolved.version.prompt_version,
+        "model": resolved.version.model,
+    }
 
     request.intent = decision.intent
     request.extracted = extracted

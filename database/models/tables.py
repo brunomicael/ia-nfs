@@ -257,6 +257,34 @@ class ServiceRequest(StandardColumns, Base):
     review_notes: Mapped[str | None] = mapped_column(Text)
 
 
+ROLLOUT_ESTADOS = ("ativo", "revertido")
+
+
+class AiRollout(StandardColumns, Base):
+    """Canary of a prompt/model per office: one stable and at most one candidate version.
+
+    ``weight_bp`` is the share of requests sent to the candidate, in basis points (500 = 5%);
+    0 means everything uses the stable version. Raising it is always an explicit action.
+    """
+
+    __tablename__ = "ai_rollouts"
+    __table_args__ = (
+        check_in("estado", ROLLOUT_ESTADOS, "ck_ai_rollouts_estado"),
+        CheckConstraint("weight_bp BETWEEN 0 AND 10000", name="ck_ai_rollouts_weight"),
+        Index("uq_ai_rollouts_tenant", "tenant_id", unique=True),
+    )
+    stable_prompt_version: Mapped[str | None] = mapped_column(String(40))  # None = current
+    stable_model: Mapped[str | None] = mapped_column(String(100))  # None = the office's primary
+    candidate_prompt_version: Mapped[str | None] = mapped_column(String(40))
+    candidate_model: Mapped[str | None] = mapped_column(String(100))
+    weight_bp: Mapped[int] = mapped_column(Integer, default=0)
+    max_error_rate: Mapped[Decimal] = mapped_column(Numeric(5, 4), default=Decimal("0.0500"))
+    min_sample: Mapped[int] = mapped_column(Integer, default=20)
+    estado: Mapped[str] = mapped_column(String(20), default="ativo")
+    revertido_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    motivo_reversao: Mapped[str | None] = mapped_column(Text)
+
+
 class LlmCall(StandardColumns, Base):
     __tablename__ = "llm_calls"
     request_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -271,6 +299,7 @@ class LlmCall(StandardColumns, Base):
     erro: Mapped[str | None] = mapped_column(Text)
     prompt_version: Mapped[str | None] = mapped_column(String(40))  # null on rows before 0009
     model_id: Mapped[str | None] = mapped_column(String(100))  # model the API reports using
+    rollout_arm: Mapped[str | None] = mapped_column(String(10))  # stable | candidate | None
 
 
 class NfseDraft(StandardColumns, Base):

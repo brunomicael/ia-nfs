@@ -52,6 +52,7 @@ def log_call(
     request_id: uuid.UUID | None,
     call: ProviderCall,
     prompt_version: str | None = None,
+    rollout_arm: str | None = None,
 ) -> LlmCall:
     """One row in ``llm_calls`` and one in ``audit_logs`` (actor ``llm``); never the key or text."""
     row = LlmCall(
@@ -66,6 +67,7 @@ def log_call(
         erro=call.error,
         prompt_version=prompt_version,
         model_id=call.model_id or call.model,
+        rollout_arm=rollout_arm,
     )
     session.add(row)
     session.flush()
@@ -103,11 +105,21 @@ def run_extraction(
     system: str,
     user: str,
     prompt_version: str | None = None,
+    rollout_arm: str | None = None,
 ) -> ExtractionOutcome:
     """``session=None`` runs without persistence (offline golden evaluation): nothing is logged."""
     made: list[ProviderCall] = []
     outcome = _run_extraction(
-        session, provider, made, tenant_id, request_id, config, system, user, prompt_version
+        session,
+        provider,
+        made,
+        tenant_id,
+        request_id,
+        config,
+        system,
+        user,
+        prompt_version,
+        rollout_arm,
     )
     return replace(outcome, calls=tuple(made))
 
@@ -122,6 +134,7 @@ def _run_extraction(
     system: str,
     user: str,
     prompt_version: str | None,
+    rollout_arm: str | None,
 ) -> ExtractionOutcome:
     def call_model(model: str, effort: str) -> ProviderCall:
         result = provider.extract(
@@ -130,7 +143,7 @@ def _run_extraction(
         if result.status != CIRCUIT_OPEN:  # no API call happened: nothing to log or bill
             made.append(result)
             if session is not None:
-                log_call(session, tenant_id, request_id, result, prompt_version)
+                log_call(session, tenant_id, request_id, result, prompt_version, rollout_arm)
         return result
 
     first = call_model(config.primary_model, PRIMARY_EFFORT)
