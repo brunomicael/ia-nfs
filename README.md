@@ -409,6 +409,12 @@ Plano em `docs/llmops-controles.md`; mudança OpenSpec `llmops-controles-ia` (em
   teste decide se fecha. Estado compartilhado no Redis; `BREAKER_ENABLED=false` desliga. Cada transição
   fica em `audit_logs` (`ai_breaker_transition`).
 
+- **Golden set e gate (A4):** `uv run python -m scripts.avaliar_golden` avalia os 33 casos de
+  `tests/golden/` campo a campo e sai com erro se ficar abaixo dos limites de `tests/golden/gate.json`.
+  No CI usa um provider de referência (guarda o código, não o modelo). Para medir o modelo real:
+  `RUN_LLM_EVAL=1 ANTHROPIC_API_KEY_DEV=... uv run python -m scripts.avaliar_golden --provider anthropic`
+  (custa dinheiro). O CI está em `.github/workflows/ci.yml`.
+
 ## Variáveis de ambiente
 
 Veja `.env.example`. Pontos importantes:

@@ -1,7 +1,7 @@
 """Run an extraction with logging and model escalation (at most two model calls)."""
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from sqlalchemy.orm import Session
 
@@ -43,6 +43,7 @@ class ExtractionOutcome:
     failure_kind: str | None = None
     failure_note: str | None = None
     attempts: int = 0
+    calls: tuple[ProviderCall, ...] = ()  # every call made (not the ones a breaker refused)
 
 
 def log_call(
@@ -93,7 +94,7 @@ def _failure(call: ProviderCall, attempts: int) -> ExtractionOutcome:
 
 
 def run_extraction(
-    session: Session,
+    session: Session | None,
     provider: LLMProvider,
     *,
     tenant_id: uuid.UUID,
@@ -103,12 +104,33 @@ def run_extraction(
     user: str,
     prompt_version: str | None = None,
 ) -> ExtractionOutcome:
+    """``session=None`` runs without persistence (offline golden evaluation): nothing is logged."""
+    made: list[ProviderCall] = []
+    outcome = _run_extraction(
+        session, provider, made, tenant_id, request_id, config, system, user, prompt_version
+    )
+    return replace(outcome, calls=tuple(made))
+
+
+def _run_extraction(
+    session: Session | None,
+    provider: LLMProvider,
+    made: list[ProviderCall],
+    tenant_id: uuid.UUID,
+    request_id: uuid.UUID,
+    config: AiConfig,
+    system: str,
+    user: str,
+    prompt_version: str | None,
+) -> ExtractionOutcome:
     def call_model(model: str, effort: str) -> ProviderCall:
         result = provider.extract(
             model=model, system=system, user=user, effort=effort, max_tokens=config.max_tokens
         )
         if result.status != CIRCUIT_OPEN:  # no API call happened: nothing to log or bill
-            log_call(session, tenant_id, request_id, result, prompt_version)
+            made.append(result)
+            if session is not None:
+                log_call(session, tenant_id, request_id, result, prompt_version)
         return result
 
     first = call_model(config.primary_model, PRIMARY_EFFORT)

@@ -19,7 +19,12 @@ Proposta de seis controles sobre o que o `ia-nfs` já tem. Estado: **② custo p
 
 ## Controles
 
-### ① Gate de golden set no CI
+### ① Gate de golden set no CI — ✅ implementado (A4)
+
+- **Feito:** `tests/golden/` (`golden.json` derivado de `cases.json`, com intenção, status, valor, perfil e campos faltantes por caso; `gate.json` com os limites), `scripts/avaliar_golden.py` e `.github/workflows/ci.yml` (Postgres e Redis como serviços, ruff, mypy, pytest e o gate).
+- **O que o gate protege:** no CI o provider é de **referência** (repete a resposta esperada), então ele vigia o **código** (tabela de decisão, parser de valor, casamento de perfil, escalonamento), não o modelo. Para medir o modelo real: `RUN_LLM_EVAL=1 ANTHROPIC_API_KEY_DEV=... uv run python -m scripts.avaliar_golden --provider anthropic` (custa dinheiro; nunca roda no CI).
+- **Limites** (`tests/golden/gate.json`): acurácia mínima 90% por campo (a meta de intenção vem do CLAUDE.md; os outros campos usam o mesmo valor por falta de medição). Custo por nota e escalonamento máximo estão **nulos** (não verificados) até haver preços em `config/pricing.yaml` e uma medição com o modelo real.
+- **Não verificado:** o `ci.yml` nunca rodou no GitHub (só o YAML foi validado e os mesmos passos rodam localmente). Confira a primeira execução.
 
 - **Problema:** hoje nada impede que um prompt ou modelo pior seja liberado.
 - **Proposta:** criar `tests/golden/` e `scripts/avaliar_golden.py` no `ia-nfs`, seguindo o padrão do Contabil IA (`services/avaliacao.py`). Partir de `cases.json` e acrescentar a resposta esperada por campo.

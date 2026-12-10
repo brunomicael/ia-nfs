@@ -1,0 +1,339 @@
+{
+ "_comment": "Derivado de tests/fixtures/messages/cases.json (mesmos ids e textos); acrescenta a resposta esperada por campo. Não editar um sem o outro (tests/unit/test_golden_gate.py confere).",
+ "cases": [
+  {
+   "id": "nf-01",
+   "expected": {
+    "intent": "emitir_nota_fiscal",
+    "status": "awaiting_review",
+    "amount": "1500.00",
+    "profile": "Serviço de pintura",
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "nf-02",
+   "expected": {
+    "intent": "emitir_nota_fiscal",
+    "status": "awaiting_review",
+    "amount": "1500.00",
+    "profile": "Serviço de pintura",
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "nf-03",
+   "expected": {
+    "intent": "emitir_nota_fiscal",
+    "status": "awaiting_review",
+    "amount": "800.00",
+    "profile": "Reparos elétricos",
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "nf-04",
+   "expected": {
+    "intent": "emitir_nota_fiscal",
+    "status": "awaiting_review",
+    "amount": "2350.75",
+    "profile": "Design gráfico",
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "nf-05",
+   "expected": {
+    "intent": "emitir_nota_fiscal",
+    "status": "awaiting_review",
+    "amount": "3200.00",
+    "profile": "Serviço de pintura",
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "nf-06",
+   "expected": {
+    "intent": "emitir_nota_fiscal",
+    "status": "awaiting_review",
+    "amount": "450.00",
+    "profile": "Reparos elétricos",
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "nf-07",
+   "expected": {
+    "intent": "emitir_nota_fiscal",
+    "status": "awaiting_review",
+    "amount": "1000.00",
+    "profile": "Design gráfico",
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "nf-08",
+   "expected": {
+    "intent": "emitir_nota_fiscal",
+    "status": "awaiting_review",
+    "amount": "600.00",
+    "profile": "Serviço de pintura",
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "nf-09",
+   "expected": {
+    "intent": "emitir_nota_fiscal",
+    "status": "awaiting_info",
+    "amount": null,
+    "profile": "Serviço de pintura",
+    "missing_fields": [
+     "amount"
+    ]
+   }
+  },
+  {
+   "id": "nf-10",
+   "expected": {
+    "intent": "emitir_nota_fiscal",
+    "status": "awaiting_info",
+    "amount": null,
+    "profile": "Design gráfico",
+    "missing_fields": [
+     "amount"
+    ]
+   }
+  },
+  {
+   "id": "nf-11",
+   "expected": {
+    "intent": "emitir_nota_fiscal",
+    "status": "needs_human",
+    "amount": "1200.00",
+    "profile": null,
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "nf-12",
+   "expected": {
+    "intent": "emitir_nota_fiscal",
+    "status": "needs_human",
+    "amount": "90.00",
+    "profile": null,
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "nf-13",
+   "expected": {
+    "intent": "emitir_nota_fiscal",
+    "status": "awaiting_review",
+    "amount": "250.00",
+    "profile": "Serviço de pintura",
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "nf-14",
+   "expected": {
+    "intent": "emitir_nota_fiscal",
+    "status": "awaiting_review",
+    "amount": "2000.00",
+    "profile": "Serviço de pintura",
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "nf-15",
+   "expected": {
+    "intent": "emitir_nota_fiscal",
+    "status": "awaiting_review",
+    "amount": "380.50",
+    "profile": "Reparos elétricos",
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "nf-16",
+   "expected": {
+    "intent": "emitir_nota_fiscal",
+    "status": "needs_human",
+    "amount": null,
+    "profile": "Serviço de pintura",
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "dec-01",
+   "expected": {
+    "intent": "declaracao_faturamento",
+    "status": "needs_human",
+    "amount": null,
+    "profile": null,
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "dec-02",
+   "expected": {
+    "intent": "declaracao_faturamento",
+    "status": "needs_human",
+    "amount": null,
+    "profile": null,
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "dec-03",
+   "expected": {
+    "intent": "declaracao_faturamento",
+    "status": "needs_human",
+    "amount": null,
+    "profile": null,
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "guia-01",
+   "expected": {
+    "intent": "recalcular_guia",
+    "status": "needs_human",
+    "amount": null,
+    "profile": null,
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "guia-02",
+   "expected": {
+    "intent": "recalcular_guia",
+    "status": "needs_human",
+    "amount": null,
+    "profile": null,
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "parc-01",
+   "expected": {
+    "intent": "atualizar_parcelamento",
+    "status": "needs_human",
+    "amount": null,
+    "profile": null,
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "parc-02",
+   "expected": {
+    "intent": "atualizar_parcelamento",
+    "status": "needs_human",
+    "amount": null,
+    "profile": null,
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "doc-01",
+   "expected": {
+    "intent": "consultar_documento",
+    "status": "needs_human",
+    "amount": null,
+    "profile": null,
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "doc-02",
+   "expected": {
+    "intent": "consultar_documento",
+    "status": "needs_human",
+    "amount": null,
+    "profile": null,
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "sol-01",
+   "expected": {
+    "intent": "consultar_solicitacao",
+    "status": "needs_human",
+    "amount": null,
+    "profile": null,
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "sol-02",
+   "expected": {
+    "intent": "consultar_solicitacao",
+    "status": "needs_human",
+    "amount": null,
+    "profile": null,
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "hum-01",
+   "expected": {
+    "intent": "atendimento_humano",
+    "status": "needs_human",
+    "amount": null,
+    "profile": null,
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "hum-02",
+   "expected": {
+    "intent": "atendimento_humano",
+    "status": "needs_human",
+    "amount": null,
+    "profile": null,
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "ctx-01",
+   "expected": {
+    "intent": "fora_de_contexto",
+    "status": "needs_human",
+    "amount": null,
+    "profile": null,
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "ctx-02",
+   "expected": {
+    "intent": "fora_de_contexto",
+    "status": "needs_human",
+    "amount": null,
+    "profile": null,
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "ctx-03",
+   "expected": {
+    "intent": "fora_de_contexto",
+    "status": "needs_human",
+    "amount": null,
+    "profile": null,
+    "missing_fields": []
+   }
+  },
+  {
+   "id": "ctx-04",
+   "expected": {
+    "intent": "fora_de_contexto",
+    "status": "needs_human",
+    "amount": null,
+    "profile": null,
+    "missing_fields": []
+   }
+  }
+ ]
+}

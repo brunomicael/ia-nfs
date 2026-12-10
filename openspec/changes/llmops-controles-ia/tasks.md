@@ -25,10 +25,10 @@
 
 ## 4. A4 — Golden set e CI
 
-- [ ] 4.1 `tests/golden/` com resposta esperada por campo a partir de `cases.json`
-- [ ] 4.2 `scripts/avaliar_golden.py` (acurácia por campo, custo por nota, escalonamento; provider fake por padrão, real só com flag)
-- [ ] 4.3 Limites do gate em configuração; teste com provider ruim (falha) e com respostas esperadas (passa)
-- [ ] 4.4 `.github/workflows/ci.yml` com Postgres/Redis, `scripts/check.sh` e gate; sem serviços externos reais
+- [x] 4.1 `tests/golden/` com resposta esperada por campo a partir de `cases.json`
+- [x] 4.2 `scripts/avaliar_golden.py` (acurácia por campo, custo por nota, escalonamento; provider fake por padrão, real só com flag)
+- [x] 4.3 Limites do gate em configuração; teste com provider ruim (falha) e com respostas esperadas (passa)
+- [x] 4.4 `.github/workflows/ci.yml` com Postgres/Redis, `scripts/check.sh` e gate; sem serviços externos reais
 
 ## 5. A5 — Canary
 

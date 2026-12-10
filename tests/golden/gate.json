@@ -1,0 +1,12 @@
+{
+ "_comment": "Limites do gate de liberação de prompt/modelo. min_accuracy: 0.90 vem da meta F3 do CLAUDE.md (intenção >= 90%); os demais seguem o mesmo valor por falta de medição própria. Custo e escalonamento: null = não verificado (preencha depois de medir com o modelo real e de preencher config/pricing.yaml).",
+ "min_accuracy": {
+  "intent": 0.9,
+  "status": 0.9,
+  "amount": 0.9,
+  "profile": 0.9,
+  "missing_fields": 0.9
+ },
+ "max_cost_per_note_usd": null,
+ "max_escalation_pct": null
+}
