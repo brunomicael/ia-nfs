@@ -1,0 +1,82 @@
+# Controles de LLMOps propostos para o ia-nfs
+
+Proposta de seis controles sobre o que o `ia-nfs` já tem. Nada aqui está implementado:
+é o plano dos exercícios A–D. Os diagramas ficam em `docs/diagramas/llmops/`.
+
+| Arquivo | Mostra |
+|---|---|
+| `mapa-controles.html` | Caminho da nota com os 6 controles numerados (existe × proposto) |
+| `breaker-estados.html` | Máquina de estados do circuit breaker |
+| `canary-rollback.html` | Linha do tempo do canary, do gate e do rollback |
+| `reprodutibilidade.html` | Pipeline de reprodutibilidade (dados → hash → ambiente → run.json → `make repro`) |
+
+## O que já existe (base)
+
+- `core/ai/provider.py`: retry do SDK (3x, timeout 60 s) e status tipados (`RATE_LIMITED`, `CONNECTION_ERROR`, `INVALID_OUTPUT`, `REFUSAL`, `MAX_TOKENS`).
+- `core/ai/calls.py`: escalonamento primário (`effort low`) → fallback (`effort medium`), no máximo 2 chamadas. Falha transitória ou de autenticação não escala.
+- Tabela `llm_calls`: modelo, `input_tokens`, `output_tokens`, `latencia_ms`, `status`, `request_id`, `tenant_id`, mais registro em `audit_logs`.
+- `core/workflow/states.py`: estados `needs_human` e `awaiting_review` para onde a requisição pode ir.
+- `tests/fixtures/messages/cases.json`: casos de mensagens que servem de semente do golden set.
+
+## Controles
+
+### ① Gate de golden set no CI
+
+- **Problema:** hoje nada impede que um prompt ou modelo pior seja liberado.
+- **Proposta:** criar `tests/golden/` e `scripts/avaliar_golden.py` no `ia-nfs`, seguindo o padrão do Contabil IA (`services/avaliacao.py`). Partir de `cases.json` e acrescentar a resposta esperada por campo.
+- **Gate:** o workflow falha se a acurácia ficar abaixo do mínimo ou se o custo por nota passar do limite.
+- **Teste:** um caso propositalmente ruim deve ser barrado.
+- **Métrica:** acurácia por campo, custo por nota, taxa de escalonamento.
+- **Pré-requisito:** o `ia-nfs` ainda não tem workflow de CI (`.github`). Criar junto.
+
+### ② Custo por tarefa
+
+- **Problema:** `llm_calls` guarda tokens, mas não dinheiro, e não agrega por tarefa.
+- **Proposta:** `config/pricing.yaml` com preço por milhão de tokens (entrada e saída) por modelo e data de vigência. Colunas novas em `llm_calls`: `prompt_version`, `model_id`. Consulta `custo_por_request` agrupada por `request_id`, tipo de tarefa e tenant.
+- **Teste:** valores conhecidos (ex.: 1.000 tokens de entrada e 500 de saída dão R$ X).
+- **Métrica:** custo médio por nota, p95 de latência, % de escalonamentos ao fallback.
+- **Atenção:** conferir os preços na página oficial no momento de preencher o arquivo.
+
+### ③ Canary de prompt e modelo
+
+- **Proposta:** roteador que decide por hash do `request_id` entre a versão estável (95%) e a candidata (5%). Hash em vez de sorteio, para o resultado ser reproduzível.
+- **Teste:** a divisão converge para o percentual configurado e a mesma requisição sempre cai no mesmo lado.
+- **Métrica:** taxa de erro e custo por versão, lado a lado.
+
+### ④ Circuit breaker
+
+- **Proposta:** wrapper do provider com três estados (ver `breaker-estados.html`). Parâmetros iniciais: abre com 5 falhas em 60 s, cooldown de 30 s, uma chamada de teste no meio-aberto.
+- **Quando abre:** a requisição vai direto a `needs_human`, sem chamar a IA.
+- **Teste:** um teste por transição e um teste de invariante (nenhuma requisição se perde).
+- **Métrica:** tempo aberto, requisições desviadas, tempo até recuperar.
+- **Decisão pendente:** os parâmetros devem ser calibrados com o experimento de ⑤.
+
+### ⑤ Injeção de falhas
+
+- **Proposta:** `FaultInjectingProvider` que envolve qualquer provider e injeta, com semente fixa e taxa configurável, 429, timeout, saída inválida, recusa e latência extra. Só existe em teste e em ambiente de experimento.
+- **Experimento:** rodar com 0%, 20% e 50% de falha.
+
+| Falha injetada | Recuperadas pelo retry | Foram à fila humana | Perdidas | Latência p95 |
+|---|---|---|---|---|
+| 0% | | | 0 | |
+| 20% | | | 0 | |
+| 50% | | | 0 | |
+
+- **Critério de aceite:** a coluna "Perdidas" fica em zero.
+
+### ⑥ Rollback automático
+
+- **Proposta:** se a taxa de erro da versão candidata passar do limite durante o canary, o peso volta a 0% e o evento é gravado em `audit_logs`.
+- **Teste:** simular a candidata degradada e verificar o retorno a 0% e o registro do evento.
+- **Distinção:** existem três rollbacks (código, modelo/prompt e dados). Este cobre o de modelo/prompt. O de dados já existe no Contabil IA (`backup.py` e `restaurar.py`).
+
+## Ordem sugerida
+
+1. ② custo por tarefa (menor esforço, entrega números cedo).
+2. ⑤ e ④ juntos: o injetor serve para calibrar e testar o breaker.
+3. ① gate e CI, depois ③ e ⑥ (dependem do gate e de `prompt_version`).
+4. Exercício D de reprodutibilidade no `troca-mvp`.
+
+## Honestidade dos números
+
+Os valores nos diagramas (5%, 2%, 0,4%, 5 falhas, 60 s, 30 s) são parâmetros propostos para ilustrar. Nenhum é medição. Só apresente números reais depois de rodar os experimentos.
