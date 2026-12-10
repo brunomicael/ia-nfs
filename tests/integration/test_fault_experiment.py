@@ -4,6 +4,7 @@ Run with ``-s`` to see the table (the measured numbers go to docs/llmops-control
 """
 
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import func, select
@@ -37,7 +38,7 @@ def experiment(session: Session, rate: float, seed: int = 20260101) -> Row:
     request_ids = []
     for _ in range(N):
         req = env.message(TEXT)
-        env.analyze(req, provider)  # type: ignore[arg-type]
+        env.analyze(req, provider, now=_later())  # type: ignore[arg-type]
         refresh(session, req)
         states.append(req.status)
         request_ids.append(req.id)
@@ -59,6 +60,11 @@ def experiment(session: Session, rate: float, seed: int = 20260101) -> Row:
         lost=sum(1 for st in states if st not in KNOWN),
         p95_ms=percentile(latencies, 95),
     )
+
+
+def _later() -> datetime:
+    """Past the grouping window, computed per call (a module constant goes stale in long runs)."""
+    return datetime.now(UTC) + timedelta(minutes=5)
 
 
 def _scripted(env: Env):  # type: ignore[no-untyped-def]

@@ -15,7 +15,12 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from core.ai.calls import API, AUTH, AiConfig, run_extraction
+from core.ai.breaker import (
+    BreakerProvider,
+    CircuitBreaker,
+    RedisBreakerStore,
+)
+from core.ai.calls import API, AUTH, CIRCUIT, AiConfig, run_extraction
 from core.ai.prompts import PROMPT_VERSION, SYSTEM_PROMPT, build_user_prompt
 from core.ai.provider import ProviderFactory
 from core.ai.tools import ToolRouter
@@ -35,6 +40,7 @@ from modules.requests.amounts import parse_brl_amounts
 from modules.requests.decision import decide
 from modules.requests.documents import extract_documents, redact_documents
 from modules.requests.profiles import match_profile
+from modules.whatsapp.queue import _redis
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +48,30 @@ HISTORY_LIMIT = 10
 SP = ZoneInfo("America/Sao_Paulo")
 NOT_CONFIGURED = "IA não configurada"
 CAP_REACHED = "Limite mensal de tokens da IA atingido"
+
+
+def build_breaker(settings: Settings, tenant_id: uuid.UUID) -> CircuitBreaker | None:
+    """One breaker per office (each office has its own key); state shared through Redis."""
+    if not settings.breaker_enabled:
+        return None
+    store = RedisBreakerStore(_redis(settings.redis_url.get_secret_value()), str(tenant_id))
+    return CircuitBreaker(
+        store,
+        threshold=settings.breaker_failure_threshold,
+        window_s=settings.breaker_window_seconds,
+        cooldown_s=settings.breaker_cooldown_seconds,
+    )
+
+
+def _audit_breaker(session: Session, tenant_id: uuid.UUID, breaker: CircuitBreaker) -> None:
+    for t in breaker.drain_transitions():
+        record(
+            session, tenant_id=tenant_id, actor="system", acao="ai_breaker_transition",
+            entidade="ai_breaker", entidade_id=tenant_id,
+            detalhes={"de": t.old, "para": t.new, "aberto_por_s": t.open_for_s,
+                      "desviadas": t.diverted},
+            resultado="alerta" if t.new == "open" else "ok",
+        )  # fmt: skip
 
 
 def _flag(
@@ -97,6 +127,7 @@ def analyze_request(
     store: CredentialStore,
     settings: Settings,
     now: datetime | None = None,
+    breaker: CircuitBreaker | None = None,
 ) -> str:
     """Returns a short outcome label (for logs/tests). Idempotent: only acts on ``received``."""
     now = now or datetime.now(UTC)
@@ -154,9 +185,13 @@ def analyze_request(
         threshold=float(tenant_settings.llm_confidence_threshold or Decimal("0.80")),
         max_tokens=settings.llm_max_tokens,
     )
+    breaker = breaker or build_breaker(settings, tenant_id)
+    provider = provider_factory(api_key)
+    if breaker is not None:
+        provider = BreakerProvider(provider, breaker)
     outcome = run_extraction(
         session,
-        provider_factory(api_key),
+        provider,
         tenant_id=tenant_id,
         request_id=request.id,
         config=config,
@@ -164,8 +199,10 @@ def analyze_request(
         user=user_prompt,
         prompt_version=PROMPT_VERSION,
     )
+    if breaker is not None:
+        _audit_breaker(session, tenant_id, breaker)
     if outcome.extraction is None:
-        alert = outcome.failure_kind in (AUTH, API)
+        alert = outcome.failure_kind in (AUTH, API, CIRCUIT)
         return _flag(
             session, request, outcome.failure_note or "Falha na IA",
             f"failed:{outcome.failure_kind}", alert=alert,

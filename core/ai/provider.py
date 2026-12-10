@@ -19,6 +19,7 @@ AUTH_ERROR = "auth_error"
 RATE_LIMITED = "rate_limited"
 API_ERROR = "api_error"
 CONNECTION_ERROR = "connection_error"
+CIRCUIT_OPEN = "circuit_open"  # the breaker refused the call; never reaches the API
 TRANSIENT = {RATE_LIMITED, API_ERROR, CONNECTION_ERROR}
 
 

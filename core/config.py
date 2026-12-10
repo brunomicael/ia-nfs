@@ -48,6 +48,10 @@ class Settings(BaseSettings):
     credential_master_key: SecretStr = SecretStr("")
     credentials_dir: str = "/data/credentials"
     ai_group_window_seconds: int = 20
+    breaker_enabled: bool = True  # circuit breaker around the AI provider (per office)
+    breaker_failure_threshold: int = 5  # provider failures inside the window that open it
+    breaker_window_seconds: float = 60.0
+    breaker_cooldown_seconds: float = 30.0  # open time before one trial call is allowed
     fault_injection_rate: float = 0.0  # tests/experiments only; refused outside dev/test
     fault_injection_seed: int = 0
     llm_max_tokens: int = 4096

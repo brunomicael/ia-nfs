@@ -17,11 +17,11 @@
 
 ## 3. A3 — Circuit breaker
 
-- [ ] 3.1 Máquina de 3 estados com relógio injetável e estado compartilhado (Redis); um teste por transição
-- [ ] 3.2 Wrapper de `LLMProvider`; só `TRANSIENT` conta; teste de que auth/saída inválida/recusa não abrem
-- [ ] 3.3 Integrar a `run_extraction`/`analysis.py`: aberto → `needs_human` com aviso, sem chamada; auditoria da transição
-- [ ] 3.4 Teste de invariante (nenhuma solicitação perdida) usando o injetor da seção 2; calibrar parâmetros com o experimento
-- [ ] 3.5 Verificar regra 1: nenhuma mensagem sai ao cliente com breaker aberto
+- [x] 3.1 Máquina de 3 estados com relógio injetável e estado compartilhado (Redis); um teste por transição
+- [x] 3.2 Wrapper de `LLMProvider`; só `TRANSIENT` conta; teste de que auth/saída inválida/recusa não abrem
+- [x] 3.3 Integrar a `run_extraction`/`analysis.py`: aberto → `needs_human` com aviso, sem chamada; auditoria da transição
+- [x] 3.4 Teste de invariante (nenhuma solicitação perdida) usando o injetor da seção 2; calibrar parâmetros com o experimento
+- [x] 3.5 Verificar regra 1: nenhuma mensagem sai ao cliente com breaker aberto
 
 ## 4. A4 — Golden set e CI
 

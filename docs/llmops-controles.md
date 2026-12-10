@@ -45,7 +45,17 @@ Proposta de seis controles sobre o que o `ia-nfs` já tem. Estado: **② custo p
 - **Teste:** a divisão converge para o percentual configurado e a mesma requisição sempre cai no mesmo lado.
 - **Métrica:** taxa de erro e custo por versão, lado a lado.
 
-### ④ Circuit breaker
+### ④ Circuit breaker — ✅ implementado (A3)
+
+- **Feito:** `core/ai/breaker.py` (3 estados, estado compartilhado no Redis por escritório, auditoria `ai_breaker_transition`), ligado em `analyze_request`. Parâmetros por `BREAKER_*` (padrão 5 falhas/60 s, cooldown 30 s). Só 429, timeout/conexão e 5xx contam. Se o Redis falhar, a chamada passa.
+- **Medido** (`tests/integration/test_breaker.py -s`, relógio simulado, 1 solicitação por segundo, 100 solicitações, semente 20260101):
+
+| Falha injetada | Fila humana (com breaker) | Chamadas à IA | Transições |
+|---|---|---|---|
+| 20% | 35 | 77 | 3 |
+| 50% | 68 | 51 | 6 |
+
+  Sem breaker (A2) eram 7 e 28 na fila humana. O breaker troca solicitações processadas por chamadas poupadas. Nenhuma solicitação se perde. **Decisão pendente:** com o tráfego real do piloto (poucas notas por hora) 5 falhas em 60 s quase nunca ocorrem; o limiar precisa de calibragem com tráfego real, não com esta simulação.
 
 - **Proposta:** wrapper do provider com três estados (ver `breaker-estados.html`). Parâmetros iniciais: abre com 5 falhas em 60 s, cooldown de 30 s, uma chamada de teste no meio-aberto.
 - **Quando abre:** a requisição vai direto a `needs_human`, sem chamar a IA.

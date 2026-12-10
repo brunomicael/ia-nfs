@@ -403,6 +403,12 @@ Plano em `docs/llmops-controles.md`; mudança OpenSpec `llmops-controles-ia` (em
   ou `test`; fora disso a aplicação não inicia. O experimento com 0%, 20% e 50% é
   `uv run pytest tests/integration/test_fault_experiment.py -s`.
 
+- **Circuit breaker (A3):** após `BREAKER_FAILURE_THRESHOLD` falhas do provedor (429, timeout, 5xx) em
+  `BREAKER_WINDOW_SECONDS`, o circuito abre por `BREAKER_COOLDOWN_SECONDS`: as solicitações vão a
+  `needs_human` ("IA temporariamente indisponível") sem chamar a IA. Depois do cooldown uma chamada de
+  teste decide se fecha. Estado compartilhado no Redis; `BREAKER_ENABLED=false` desliga. Cada transição
+  fica em `audit_logs` (`ai_breaker_transition`).
+
 ## Variáveis de ambiente
 
 Veja `.env.example`. Pontos importantes:

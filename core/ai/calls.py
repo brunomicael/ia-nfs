@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from core.ai.provider import (
     AUTH_ERROR,
+    CIRCUIT_OPEN,
     INVALID_OUTPUT,
     MAX_TOKENS,
     OK,
@@ -24,6 +25,7 @@ FALLBACK_EFFORT = "medium"
 
 # failure kinds reported to the pipeline
 AUTH, API, INVALID, REFUSAL_KIND = "auth", "api", "invalid", "refusal"
+CIRCUIT = "circuit_open"  # the AI was not called: the breaker is open
 
 
 @dataclass(frozen=True)
@@ -77,6 +79,10 @@ def log_call(
 
 
 def _failure(call: ProviderCall, attempts: int) -> ExtractionOutcome:
+    if call.status == CIRCUIT_OPEN:
+        return ExtractionOutcome(
+            None, CIRCUIT, "IA temporariamente indisponível (circuito aberto)", attempts
+        )
     if call.status == AUTH_ERROR:
         return ExtractionOutcome(None, AUTH, "Chave da IA recusada pela Anthropic", attempts)
     if call.status in TRANSIENT:
@@ -101,11 +107,12 @@ def run_extraction(
         result = provider.extract(
             model=model, system=system, user=user, effort=effort, max_tokens=config.max_tokens
         )
-        log_call(session, tenant_id, request_id, result, prompt_version)
+        if result.status != CIRCUIT_OPEN:  # no API call happened: nothing to log or bill
+            log_call(session, tenant_id, request_id, result, prompt_version)
         return result
 
     first = call_model(config.primary_model, PRIMARY_EFFORT)
-    if first.status in TRANSIENT or first.status == AUTH_ERROR:
+    if first.status in TRANSIENT or first.status in (AUTH_ERROR, CIRCUIT_OPEN):
         return _failure(first, 1)  # not the model's fault: escalating would not help
     low_confidence = (
         first.status == OK
