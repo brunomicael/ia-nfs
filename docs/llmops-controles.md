@@ -1,6 +1,6 @@
 # Controles de LLMOps propostos para o ia-nfs
 
-Proposta de seis controles sobre o que o `ia-nfs` já tem. Estado: **② custo por tarefa (A1) implementado** (mudança `llmops-controles-ia`, grupo 1); os demais são só plano. Os diagramas ficam em `docs/diagramas/llmops/`.
+Proposta de seis controles sobre o que o `ia-nfs` já tem. Estado: **os seis controles (A1 a A6) estão implementados** (mudança `llmops-controles-ia`, arquivada em 2026-12-10). Os números dos experimentos estão em cada seção; os parâmetros continuam sendo propostas até haver medição com tráfego real. Os diagramas ficam em `docs/diagramas/llmops/`.
 
 | Arquivo | Mostra |
 |---|---|

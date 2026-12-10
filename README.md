@@ -387,7 +387,7 @@ Exceção **delimitada** à regra de que nada vai ao cliente sem o gestor. **Des
 
 ## LLMOps: custo, falhas e controles da IA
 
-Plano em `docs/llmops-controles.md`; mudança OpenSpec `llmops-controles-ia` (em andamento).
+Plano em `docs/llmops-controles.md`; mudança OpenSpec `llmops-controles-ia` (arquivada em `openspec/changes/archive/2026-12-10-llmops-controles-ia`; as 5 specs estão em `openspec/specs/ai-*`).
 
 - **Custo por tarefa (A1):** `llm_calls` guarda `prompt_version` e `model_id`. O relatório usa
   `config/pricing.yaml`, que **vem sem preços**: confira a página oficial da Anthropic e preencha antes
