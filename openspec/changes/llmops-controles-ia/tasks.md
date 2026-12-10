@@ -10,10 +10,10 @@
 
 ## 2. A2 — Injeção de falhas
 
-- [ ] 2.1 `FaultInjectingProvider` com semente, taxa e tipos de falha (429, timeout, saída inválida, recusa, latência); teste de reprodutibilidade
-- [ ] 2.2 Recusar o injetor fora de dev/teste; teste
-- [ ] 2.3 Experimento em 0%, 20% e 50% (teste de integração) com tabela recuperadas/humana/perdidas/p95; afirmar perdidas = 0
-- [ ] 2.4 Registrar os números medidos em `docs/llmops-controles.md` (só valores reais)
+- [x] 2.1 `FaultInjectingProvider` com semente, taxa e tipos de falha (429, timeout, saída inválida, recusa, latência); teste de reprodutibilidade
+- [x] 2.2 Recusar o injetor fora de dev/teste; teste
+- [x] 2.3 Experimento em 0%, 20% e 50% (teste de integração) com tabela recuperadas/humana/perdidas/p95; afirmar perdidas = 0
+- [x] 2.4 Registrar os números medidos em `docs/llmops-controles.md` (só valores reais)
 
 ## 3. A3 — Circuit breaker
 

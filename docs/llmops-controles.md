@@ -53,16 +53,20 @@ Proposta de seis controles sobre o que o `ia-nfs` já tem. Estado: **② custo p
 - **Métrica:** tempo aberto, requisições desviadas, tempo até recuperar.
 - **Decisão pendente:** os parâmetros devem ser calibrados com o experimento de ⑤.
 
-### ⑤ Injeção de falhas
+### ⑤ Injeção de falhas — ✅ implementado (A2)
+
+- **Feito:** `core/ai/faults.py` (`FaultInjectingProvider`; variáveis `FAULT_INJECTION_RATE`/`FAULT_INJECTION_SEED`, recusadas fora de `APP_ENV` dev/test) e o experimento acima.
 
 - **Proposta:** `FaultInjectingProvider` que envolve qualquer provider e injeta, com semente fixa e taxa configurável, 429, timeout, saída inválida, recusa e latência extra. Só existe em teste e em ambiente de experimento.
 - **Experimento:** rodar com 0%, 20% e 50% de falha.
 
-| Falha injetada | Recuperadas pelo retry | Foram à fila humana | Perdidas | Latência p95 |
+| Falha injetada | Recuperadas pelo retry/fallback | Foram à fila humana | Perdidas | Latência p95 |
 |---|---|---|---|---|
-| 0% | | | 0 | |
-| 20% | | | 0 | |
-| 50% | | | 0 | |
+| 0% | 0 | 0 | 0 | 5 ms |
+| 20% | 13 | 7 | 0 | 5005 ms |
+| 50% | 13 | 28 | 0 | 5005 ms |
+
+Medido por `tests/integration/test_fault_experiment.py` (100 solicitações por taxa, semente 20260101, provider falso por baixo). "Recuperadas" = a solicitação chegou a `awaiting_review` depois de uma chamada que falhou (saída inválida ou recusa → nova tentativa/fallback). Falhas de taxa (429) e timeout não são repetidas pelo pipeline e vão à fila humana. **A latência p95 é simulada** (a falha de latência soma 5000 ms ao valor registrado, sem dormir), então não representa a latência real da API.
 
 - **Critério de aceite:** a coluna "Perdidas" fica em zero.
 

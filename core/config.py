@@ -48,6 +48,8 @@ class Settings(BaseSettings):
     credential_master_key: SecretStr = SecretStr("")
     credentials_dir: str = "/data/credentials"
     ai_group_window_seconds: int = 20
+    fault_injection_rate: float = 0.0  # tests/experiments only; refused outside dev/test
+    fault_injection_seed: int = 0
     llm_max_tokens: int = 4096
 
     nfse_ambiente: str = ALLOWED_NFSE_AMBIENTE
@@ -116,6 +118,15 @@ class Settings(BaseSettings):
         if email and ("@" not in email or email.startswith("@") or email.endswith("@")):
             raise ValueError("OFFICE_GESTOR_EMAIL must be a valid e-mail")
         return email
+
+    @model_validator(mode="after")
+    def _fault_injection_only_in_dev(self) -> "Settings":
+        from core.ai.faults import ensure_allowed
+
+        if not 0.0 <= self.fault_injection_rate <= 1.0:
+            raise ValueError("FAULT_INJECTION_RATE deve estar entre 0 e 1")
+        ensure_allowed(self.app_env, self.fault_injection_rate)
+        return self
 
     @model_validator(mode="after")
     def _session_secret_required_outside_dev(self) -> "Settings":

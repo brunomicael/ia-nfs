@@ -8,6 +8,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session, sessionmaker
 
+from core.ai.faults import with_fault_injection
 from core.ai.provider import ProviderFactory, anthropic_provider_factory
 from core.audit import record
 from core.config import Settings, get_settings
@@ -154,7 +155,12 @@ def analyze_request(request_id: str) -> str:
         outcome = analysis(
             session,
             uuid.UUID(request_id),
-            provider_factory=PROVIDER_FACTORY,
+            provider_factory=with_fault_injection(
+                PROVIDER_FACTORY,
+                app_env=settings.app_env,
+                rate=settings.fault_injection_rate,
+                seed=settings.fault_injection_seed,
+            ),
             store=get_store(settings),
             settings=settings,
         )
